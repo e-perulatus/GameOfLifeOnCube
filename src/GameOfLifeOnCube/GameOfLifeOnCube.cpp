@@ -1,7 +1,7 @@
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
-#include <cstring>
-#include <random>
 #include "Type.h"
 #include "../GameOfLifeOnCube.h"
 
@@ -11,157 +11,6 @@ namespace g3 = shapoco::gfx3d;
 namespace Gol3d{
 
 namespace {
-
-    static const int GameOfLifeDimension = 6;
-
-    template <int Col, int Row>
-    class GameOfLifeImpl
-    {
-    public:
-        static const int Dimension = GameOfLifeDimension;
-
-        GameOfLifeImpl(long seed) noexcept
-        : m_Rnd(seed)
-        {        
-            Randomize();
-        }
-
-        void Next() noexcept
-        {
-            if ((m_State & 0x0010) == 0x0010)
-            {
-                Randomize();
-                m_State = (m_State & 0x0001);
-                return;
-            }
-            else if ((m_State & 0x0001) == 0x0001)
-            {
-                return;
-            }
-
-            for (int d = Dimension - 1; d >= 0; d--)
-            {
-                for (int y = 0; y < Row; y++)
-                {
-                    for (int x = 0; x < Col; x++)
-                    {
-                        int neighborAliveCount = 0;
-                        {
-                            const int ul = WrapAround(y - 1, Row) * Col + WrapAround(x - 1, Col);
-                            const int um = WrapAround(y - 1, Row) * Col + WrapAround(x    , Col);
-                            const int ur = WrapAround(y - 1, Row) * Col + WrapAround(x + 1, Col);
-                            const int ml = WrapAround(y    , Row) * Col + WrapAround(x - 1, Col);
-                            const int mr = WrapAround(y    , Row) * Col + WrapAround(x + 1, Col);
-                            const int dl = WrapAround(y + 1, Row) * Col + WrapAround(x - 1, Col);
-                            const int dm = WrapAround(y + 1, Row) * Col + WrapAround(x    , Col);
-                            const int dr = WrapAround(y + 1, Row) * Col + WrapAround(x + 1, Col);
-
-                            if (m_Current[d][ul]) neighborAliveCount++;
-                            if (m_Current[d][um]) neighborAliveCount++;
-                            if (m_Current[d][ur]) neighborAliveCount++;
-                            if (m_Current[d][ml]) neighborAliveCount++;
-                            if (m_Current[d][mr]) neighborAliveCount++;
-                            if (m_Current[d][dl]) neighborAliveCount++;
-                            if (m_Current[d][dm]) neighborAliveCount++;
-                            if (m_Current[d][dr]) neighborAliveCount++;
-                        }
-
-                        if (m_Current[d][y * Col + x] &&
-                            (neighborAliveCount == 2 || neighborAliveCount == 3))
-                        {
-                            m_Next[d][y * Col + x] = true;
-                        }
-                        else if (!m_Current[d][y * Col + x] &&
-                                neighborAliveCount == 3)
-                        {
-                            m_Next[d][y * Col + x] = true;
-                        }
-                        else if (m_Current[d][y * Col + x] &&
-                                neighborAliveCount > 3)
-                        {
-                            m_Next[d][y * Col + x] = false;
-                        }
-                        else if (m_Current[d][y * Col + x] &&
-                                neighborAliveCount > 3)
-                        {
-                            m_Next[d][y * Col + x] = false;
-                        }
-                        else
-                        {
-                            m_Next[d][y * Col + x] = false;
-                        }
-                    }
-                }
-            }
-
-            std::memcpy(m_Current, m_Next, sizeof(m_Current));
-        }
-
-        const bool* GetCurrent(int d) const noexcept
-        {
-            return m_Current[d];
-        }
-
-        void SetState(int state) noexcept
-        {
-            switch (state)
-            {
-                case 0:
-                    m_State = m_State & 0x1110;
-                    return;
-                case 1:
-                    m_State = m_State | 0x0001;
-                    return;
-                case 2:
-                    m_State = m_State | 0x0010;
-                    return;
-                default:
-                    return;
-            }
-        }
-
-    private:
-        void Randomize() noexcept
-        {
-            for (int y = 0; y < Row; y++)
-            {
-                for (int x = 0; x < Col; x++)
-                {
-                    for (int d = 0; d < Dimension; d++)
-                    {
-                        m_Current[d][y * Col + x] = (m_Rnd() % 100) < 10;
-                    }
-                }
-            }
-        }
-
-        int WrapAround(int value, int max)
-        {
-            return value < 0 ? max - 1 :
-                   value >= max ? 0 : value;
-        }
-
-    private:
-        bool m_Current[Dimension][Row * Col] = {};
-        bool m_Next[Dimension][Row * Col] = {};
-        std::mt19937 m_Rnd;
-        int m_State; // bit1: 0 = Start, 1 = Pause, bit2: Randomize
-    };
-
-    constexpr const int GameOfLifeCol = 32;
-    constexpr const int GameOfLifeRow = 32;
-    typedef GameOfLifeImpl<GameOfLifeCol, GameOfLifeRow> GameOfLife;
-
-    GameOfLife& GetGameOfLife(long seed)
-    {
-        static GameOfLife s_GameOfLife(seed);
-        return s_GameOfLife;
-    }
-
-    GameOfLife& GetGameOfLife()
-    {
-        return GetGameOfLife(0);
-    }
 
     inline float InverseSquareRoot(float value) noexcept
     {
@@ -282,7 +131,12 @@ namespace detail {
                 continue; // A = 0 のまま
             }
             const uint16_t color = static_cast<uint16_t>(source[i] << 8 | source[i] >> 8);
-            const uint16_t alpha = color == 0 ? 6 : 9; // 黒は 6/15、ほかは 9/15 の濃さ
+            if (color == 0)
+            {
+                ret[i] = 0x6FFF; // 黒は暗い部屋に埋もれるので、白を 6/15 の濃さで重ねる
+                continue;
+            }
+            const uint16_t alpha = 9; // 9/15 の濃さ
             const uint16_t r = color >> 12;
             const uint16_t g = (color >> 7) & 0xF;
             const uint16_t b = (color >> 1) & 0xF;
@@ -337,121 +191,132 @@ namespace detail {
 
 namespace {
 
-    constexpr static const uint16_t BackGroundImageL[36 * 200] =
-    {
-#include "GameOfLifeOnCube/Data/BackGround/L.h"
-    };
-
-    constexpr static const uint16_t BackGroundImageM[200 * 200] =
-    {
-#include "GameOfLifeOnCube/Data/BackGround/M.h"
-    };
-
-    constexpr static const uint16_t BackGroundImageR[36 * 200] =
-    {
-#include "GameOfLifeOnCube/Data/BackGround/R.h"
-    };
-
-}
-
-    BackGround::BackGround(Position position) noexcept
-    : m_Position(position)
-    {
-    }
-
-    void BackGround::DrawBackground(g2::Graphics2D& g2d) noexcept
-    {
-        constexpr auto Format = g2::PixelFormat::RGB565_SWAPPED;
-        g2d.drawImage(g2::makeTexture(Format,  36, 200, BackGroundImageL), m_Position.x,       m_Position.y);
-        g2d.drawImage(g2::makeTexture(Format, 200, 200, BackGroundImageM), m_Position.x +  36, m_Position.y);
-        g2d.drawImage(g2::makeTexture(Format,  36, 200, BackGroundImageR), m_Position.x + 236, m_Position.y);
-    }
-
-namespace {
-
-    // キューブの座標は、右が+x、下が+y、画面の奥が+z
-    const g3::vec3f CubeVertex[8] = {
-        { -1.0,  1.0, -1.0 },
-        {  1.0,  1.0, -1.0 },
-        {  1.0,  1.0,  1.0 },
-        { -1.0,  1.0,  1.0 },
-        { -1.0, -1.0, -1.0 },
-        {  1.0, -1.0, -1.0 },
-        {  1.0, -1.0,  1.0 },
-        { -1.0, -1.0,  1.0 }
-    };
-
-    struct CubeFace
-    {
-        uint8_t vertex[4];   // テクスチャの左上、右上、右下、左下に当たる頂点
-        Vector3d normal;     // 面の外向き
-        uint16_t aliveColor; // ARGB4444。A = 9 (9/15 の濃さ)
-    };
-
-    const CubeFace CubeFaces[6] = {
-        { { 0, 1, 5, 4 }, {  0.0,  0.0, -1.0 }, 0x9F00 },
-        { { 1, 2, 6, 5 }, {  1.0,  0.0,  0.0 }, 0x90F0 },
-        { { 2, 3, 7, 6 }, {  0.0,  0.0,  1.0 }, 0x900F },
-        { { 3, 0, 4, 7 }, { -1.0,  0.0,  0.0 }, 0x9FF0 },
-        { { 3, 2, 1, 0 }, {  0.0,  1.0,  0.0 }, 0x90FF },
-        { { 4, 5, 6, 7 }, {  0.0, -1.0,  0.0 }, 0x9F0F },
-    };
-
-    const uint16_t DeadColor = 0x6000; // 黒、6/15 の濃さ
-
-    // キューブの姿勢を、ShapoGFX の行列 (列優先) に直す。
+    // キューブの姿勢を、ShapoGFX の行列 (列優先) に直す。姿勢の計算は下が+y、奥が+z、
     // ShapoGFX は上が+y、手前が+zなので、yとzの符号を反転する
     g3::mat4f ToMatrix(const Axes3d& axes) noexcept
     {
         const Vector3d column[3] = { axes.x, axes.y, axes.z };
+        const float sign[3] = { 1, -1, -1 };
         auto ret = g3::mat4f::identity();
         for (int i = 0; i < 3; i++)
         {
-            ret.m[i * 4 + 0] =  column[i].x;
-            ret.m[i * 4 + 1] = -column[i].y;
-            ret.m[i * 4 + 2] = -column[i].z;
+            // 行と列の両方を反転する (キューブ自身の座標も ShapoGFX の向きにそろえるため)
+            ret.m[i * 4 + 0] = sign[i] * sign[0] * column[i].x;
+            ret.m[i * 4 + 1] = sign[i] * sign[1] * column[i].y;
+            ret.m[i * 4 + 2] = sign[i] * sign[2] * column[i].z;
         }
         return ret;
     }
 
+    // 盤面の向きの表を行列にする。手前を向いた面を、その盤面の向きに回す回転になる
+    g3::mat4f ToMatrix(const FaceFrame& frame) noexcept
+    {
+        const g3::vec3f column[3] = { frame.x, frame.y, frame.normal };
+        auto ret = g3::mat4f::identity();
+        for (int i = 0; i < 3; i++)
+        {
+            ret.m[i * 4 + 0] = column[i].x;
+            ret.m[i * 4 + 1] = column[i].y;
+            ret.m[i * 4 + 2] = column[i].z;
+        }
+        return ret;
+    }
+
+    // 角の丸みの半径 (キューブの半分の大きさが1)
+    constexpr float CornerRadius = 0.28f;
+
+    // 法線を外へ傾ける量。形は平らなまま、わずかにふくらんだ鏡のように映る範囲が広がる
+    constexpr float Bulge = 0.3f;
+
+    // 最初の姿勢。少し斜めから見て、丸い角と上の面にも部屋が映るようにする
+    Axes3d MakeInitialAttitude() noexcept
+    {
+        constexpr float Yaw = 0.45f;   // 左右に回す角度 (ラジアン)
+        constexpr float Pitch = 0.25f; // 上の面を手前に倒す角度
+        const float cy = std::cos(Yaw), sy = std::sin(Yaw);
+        const float cp = std::cos(Pitch), sp = std::sin(Pitch);
+        return {
+            {  cy, -sy * sp,  sy * cp },
+            {   0,       cp,       sp },
+            { -sy, -cy * sp,  cy * cp },
+        };
+    }
+
 }
 
-    Cube::Cube(Position position, int length, long seed) noexcept
-    : m_Position(position)
-    , m_Length(length)
-    , m_Attitude{
-        { 1.0, 0.0, 0.0 },
-        { 0.0, 1.0, 0.0 },
-        { 0.0, 0.0, 1.0 }
-    }
+    Cube::Cube(const Room& room) noexcept
+    : m_Attitude(MakeInitialAttitude())
     , m_AttitudeDelta{
         { 0.0, 0.0, 0.0 },
         { 0.0, 0.0, 0.0 },
         { 0.0, 0.0, 0.0 }
     }
     {
-        GetGameOfLife(seed);
+        m_Material = {};
+        m_Material.diffuse = { 1, 1, 1, 1 };
+        m_Material.texture = &room.GetEnvironmentMap();
+        m_Material.flags = g3::MaterialFlags::TEXTURE | g3::MaterialFlags::ENV_MAP;
 
-        static_assert(CellCount == GameOfLifeCol && CellCount == GameOfLifeRow, "1 cell = 1 texel");
+        BuildFace();
+    }
 
-        for (int i = 0; i < FaceCount; i++)
+    // 手前 (+z) を向いた面を1つ作る。ほかの5面は、これを回して描く
+    void Cube::BuildFace() noexcept
+    {
+        constexpr float Inner = 1 - CornerRadius; // 平らな部分の端
+
+        // 面を格子に切る位置 (-1から1)。平らな部分は等間隔、丸い部分は角度が等間隔
+        float grid[FaceSide];
+        for (int i = 0; i <= CornerDivisions; i++)
         {
-            m_Texture[i] = g2::makeTexture(g2::PixelFormat::ARGB4444, CellCount, CellCount, m_Pixels[i]);
+            const float angle = 0.785398f * (CornerDivisions - i) / CornerDivisions; // 45度から0度
+            grid[i] = -Inner - CornerRadius * std::tan(angle);
+            grid[FaceSide - 1 - i] = -grid[i];
+        }
+        for (int i = 1; i < FlatDivisions; i++)
+        {
+            grid[CornerDivisions + i] = -Inner + 2 * Inner * i / FlatDivisions;
+        }
 
-            auto& material = m_Material[i];
-            material = {};
-            material.diffuse = { 1, 1, 1, 1 }; // 照明を使わないので、テクスチャの色がそのまま出る
-            material.texture = &m_Texture[i];
-            material.blendMode = g3::BlendMode::ALPHA;
-            // 半透明で裏側の面も透けて見えるので、両面を描く
-            material.flags = g3::MaterialFlags::TEXTURE | g3::MaterialFlags::DOUBLE_SIDED;
+        for (int j = 0; j < FaceSide; j++)
+        {
+            for (int i = 0; i < FaceSide; i++)
+            {
+                // 角の立ったキューブの表面の点 p を、ひと回り小さい箱の最も近い点 q から
+                // CornerRadius の位置へ引き寄せる。その向きが、丸い角の法線になる
+                const g3::vec3f p = { grid[i], grid[j], 1 };
+                const g3::vec3f q = {
+                    std::min(std::max(p.x, -Inner), Inner),
+                    std::min(std::max(p.y, -Inner), Inner),
+                    Inner
+                };
+                const auto normal = g3::normalize(p - q);
+
+                auto& vertex = m_Vertices[j * FaceSide + i];
+                vertex.position = q + normal * CornerRadius;
+                vertex.normal = g3::normalize(normal + p * Bulge);
+                vertex.uv = { 0, 0 }; // ENV_MAP の材質では使われない
+                vertex.color = g3::VERTEX_WHITE;
+            }
+        }
+
+        // 四角形を三角形2枚にする。表は、見る側から反時計回り
+        int count = 0;
+        for (int j = 0; j < FaceSide - 1; j++)
+        {
+            for (int i = 0; i < FaceSide - 1; i++)
+            {
+                const int a = j * FaceSide + i;
+                for (const int offset : { 0, 1, FaceSide + 1, 0, FaceSide + 1, FaceSide })
+                {
+                    m_Indices[count++] = static_cast<uint16_t>(a + offset);
+                }
+            }
         }
     }
 
     void Cube::Update() noexcept
     {
-        GetGameOfLife().Next();
-
         constexpr const float Rate = 0.002;
         constexpr const float nRate = -0.002;
 
@@ -488,65 +353,33 @@ namespace {
 
     void Cube::BuildScene(g3::Graphics3D& g3d) noexcept
     {
+        // 部屋より後にレイヤーを開くので、必ず手前に描かれる。角の丸いキューブはへこみのない
+        // 形なので、裏を向いた三角形を除けば重なりがなく、奥行きの比較も要らない
+        g3d.beginLayer(g3::LayerFlags::NO_DEPTH);
         g3d.pushState();
-        g3d.loadIdentity();
-        g3d.translate(m_Position.x, m_Position.y, -500.0f); // カメラは原点から-zを向いている
-        g3d.scale(m_Length * 0.5f, m_Length * 0.5f, m_Length * 0.5f);
         g3d.transform(ToMatrix(m_Attitude));
 
-        // 半透明は奥から順に重ねないと色が変わる。奥を向いた面のレイヤー、手前を向いた面の
-        // レイヤーの順に開くと、後のレイヤーが必ず上に重なる。同じ向きの面どうしは画面上で
-        // 重ならないので、奥行きの比較 (depth) は要らない
-        for (const bool facesViewer : { false, true })
-        {
-            g3d.beginLayer(g3::LayerFlags::NO_DEPTH);
-            for (int i = 0; i < FaceCount; i++)
-            {
-                const auto normal = Transform(m_Attitude, { 0, 0, 0 }, CubeFaces[i].normal);
-                if ((normal.z < 0) == facesViewer)
-                {
-                    UpdateTexture(i);
-                    PutFace(g3d, i);
-                }
-            }
-        }
-        g3d.endLayer();
-        g3d.popState();
-    }
-
-    void Cube::UpdateTexture(int faceIndex) noexcept
-    {
-        const bool* pCells = GetGameOfLife().GetCurrent(faceIndex);
-        for (int i = 0; i < CellCount * CellCount; i++)
-        {
-            m_Pixels[faceIndex][i] = pCells[i] ? CubeFaces[faceIndex].aliveColor : DeadColor;
-        }
-    }
-
-    void Cube::PutFace(g3::Graphics3D& g3d, int faceIndex) noexcept
-    {
-        const auto& face = CubeFaces[faceIndex];
-        const g3::vec3f normal = { face.normal.x, face.normal.y, face.normal.z };
-
-        // uv はテクスチャ上の位置 (0から1)。4つの頂点に四隅を割り当てると、間はライブラリが補間する
-        const g3::Vertex vertices[4] = {
-            { CubeVertex[face.vertex[0]], normal, { 0, 0 }, g3::VERTEX_WHITE },
-            { CubeVertex[face.vertex[1]], normal, { 1, 0 }, g3::VERTEX_WHITE },
-            { CubeVertex[face.vertex[2]], normal, { 1, 1 }, g3::VERTEX_WHITE },
-            { CubeVertex[face.vertex[3]], normal, { 0, 1 }, g3::VERTEX_WHITE },
-        };
-        static const uint16_t Indices[6] = { 0, 1, 2, 0, 2, 3 }; // 四角形を三角形2枚にする
-
-        const g3::VertexBuffer vertexBuffer = { 4, vertices };
+        const g3::VertexBuffer vertexBuffer = { FaceSide * FaceSide, m_Vertices };
         const g3::Primitive primitive = {
-            g3::PrimitiveType::TRIANGLES, 0, 6, &vertexBuffer, Indices, &m_Material[faceIndex]
+            g3::PrimitiveType::TRIANGLES, 0, IndexCount, &vertexBuffer, m_Indices, &m_Material
         };
-        // 変換した結果はこの中でレンダラーに写されるので、頂点はローカル変数でよい
-        g3d.putPrimitive(primitive);
+        for (const auto& frame : FaceFrames)
+        {
+            g3d.pushState();
+            g3d.transform(ToMatrix(frame));
+            // uv は渡していない。視線を法線で折り返した方向をライブラリが頂点ごとに計算し、
+            // その方向に見える部屋の色を環境マップから引く
+            g3d.putPrimitive(primitive);
+            g3d.popState();
+        }
+
+        g3d.popState();
+        g3d.endLayer();
     }
 
-    InputEvent::InputEvent(IInput* pInput) noexcept
+    InputEvent::InputEvent(IInput* pInput, Life& life) noexcept
         : m_pInput(pInput)
+        , m_Life(life)
     {
     }
 
@@ -558,7 +391,7 @@ namespace {
                 g_SelectedIconKind = g_SelectedIconKind == 2 ? -1 : g_SelectedIconKind + 1;
                 break;
             case InputFlag::Enter:
-                GetGameOfLife().SetState(g_SelectedIconKind);
+                m_Life.SetState(g_SelectedIconKind);
                 break;
             case InputFlag::Cancel:
                 g_SelectedIconKind = -1;

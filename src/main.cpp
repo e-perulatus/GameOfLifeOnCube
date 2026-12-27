@@ -136,12 +136,18 @@ void setup()
 {
     setCpuFrequencyMhz(240);
 
+    // 内蔵メモリは、ほかの初期化で細切れになる前に、大きい塊を先に取っておく
+    void* const pArena = heap_caps_malloc(Renderer::ArenaSize, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+
     M5.begin();
     ::g_Lcd.init();
 
-    if (!::g_Renderer.Initialize())
+    // 部屋の絵は内蔵メモリに入らないので、遅いが広い外付けの PSRAM に置く
+    void* const pRoomBuffers = heap_caps_malloc(sizeof(Gol3d::Room::Buffers), MALLOC_CAP_SPIRAM);
+
+    if (!::g_Renderer.Initialize(pArena) || pRoomBuffers == nullptr)
     {
-        ::g_Lcd.println("Renderer: out of memory");
+        ::g_Lcd.println(pRoomBuffers == nullptr ? "Room: out of PSRAM" : "Renderer: out of memory");
         while (true)
         {
             delay(1000);
@@ -153,12 +159,15 @@ void setup()
     xTaskCreatePinnedToCore(DrawTaskFunction, "DrawTask", 8192, nullptr, 1, &::g_DrawTask, 0);
 
     const Gol3d::Position view = { Renderer::ViewX, Renderer::ViewY };
-    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::BackGround(view)));
+    auto pRoom = std::unique_ptr<Gol3d::Room>(
+        new Gol3d::Room(*static_cast<Gol3d::Room::Buffers*>(pRoomBuffers), analogRead(26)));
+    auto& room = *pRoom;
+    MFW::AddObject(std::move(pRoom));
     MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::StartIcon({ view.x, view.y + 18 })));
     MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::PauseIcon({ view.x, view.y + 54 })));
     MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::RandomizeIcon({ view.x, view.y + 90 })));
-    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::InputEvent(&::g_Input)));
-    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::Cube({ 0, 0 }, 120, analogRead(26))));
+    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::InputEvent(&::g_Input, room.GetLife())));
+    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::Cube(room)));
 }
 
 void loop()
