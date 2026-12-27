@@ -5,32 +5,6 @@
 
 namespace Gol3d {
 
-    constexpr uint16_t RgbTo16bitColor(uint8_t r, uint8_t g, uint8_t b)
-    {
-        return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
-    }
-
-    constexpr uint16_t SwappedColor(uint16_t color)
-    {
-        return color << 8 | color >> 8;
-    }
-
-    constexpr uint16_t ColorBlack       = SwappedColor(RgbTo16bitColor(  0,   0,   0));
-    constexpr uint16_t ColorRed         = SwappedColor(RgbTo16bitColor(255,   0,   0));
-    constexpr uint16_t ColorGreen       = SwappedColor(RgbTo16bitColor(  0, 255,   0));
-    constexpr uint16_t ColorBlue        = SwappedColor(RgbTo16bitColor(  0,   0, 255));
-    constexpr uint16_t ColorTransparent = SwappedColor(0x0120);
-
-    class ISprite
-    {
-    public:
-        virtual ~ISprite() noexcept {}
-        virtual void PushImageWithAlphaBlend(uint16_t *pImage, Rect rect, Position pos, uint8_t alpha, uint8_t bgAlpha) noexcept = 0;
-        virtual void PushImageAffineWithAlphaBlend(uint16_t* pImage, Rect rect, float affine[6], uint8_t alpha, uint8_t bgAlpha) noexcept = 0;
-    };
-
-    typedef ISprite* (*GetSprite)();
-
     class IInput
     {        
     public:
@@ -44,36 +18,28 @@ namespace detail {
     struct IconContext
     {
         int kind;
-        const uint16_t* pImageForOn;
-        const uint16_t* pImageForOff;
-        Rect rect;
+        shapoco::gfx2d::Texture imageForOn;
+        shapoco::gfx2d::Texture imageForOff;
     };
-
-    constexpr static const int IconWidth = 36;
-    constexpr static const int IconHeight = 36;
 
     template <const IconContext& Context>
     class IconBase : public MFW::IObject
     {
     public:
-        IconBase(GetSprite getSprite, Position position) noexcept;
+        explicit IconBase(Position position) noexcept;
 
     public:
         virtual void Update() noexcept final;
-        virtual void Draw() noexcept final;
+        virtual void DrawForeground(shapoco::gfx2d::Graphics2D& g2d) noexcept final;
         virtual uint8_t GetTypeValue() const noexcept final
         {
             return 1;
         }
 
-    private:        
-        GetSprite m_GetSprite;
-        const IInput* m_pInput;
+    private:
         const Position m_Position;
         const int m_Kind;
         bool m_Selected = false;
-
-        alignas(32) uint16_t m_Buffer[IconWidth * IconHeight];
     };
 
     extern const IconContext StartIconContext;
@@ -89,38 +55,57 @@ namespace detail {
     template class detail::IconBase<detail::RandomizeIconContext>;
     typedef detail::IconBase<detail::RandomizeIconContext> RandomizeIcon;
 
+    class BackGround : public MFW::IObject
+    {
+    public:
+        explicit BackGround(Position position) noexcept;
+
+    public:
+        virtual void Update() noexcept final {}
+        virtual void DrawBackground(shapoco::gfx2d::Graphics2D& g2d) noexcept final;
+        virtual uint8_t GetTypeValue() const noexcept final
+        {
+            return 0;
+        }
+
+    private:
+        const Position m_Position;
+    };
+
     class Cube : public MFW::IObject
     {
     public:
-        Cube(GetSprite pSprite, Position position, int length, long seed) noexcept;
+        // position: 画面の中心から見たキューブの中心 (右が+x、上が+y)
+        Cube(Position position, int length, long seed) noexcept;
 
     public:
         virtual void Update() noexcept final;
-        virtual void Draw() noexcept final;
+        virtual void BuildScene(shapoco::gfx3d::Graphics3D& g3d) noexcept final;
         virtual uint8_t GetTypeValue() const noexcept final
         {
             return 2;
         }
 
     private:
-        Position NormalizePosition(float x, float) const noexcept;
-        void DrawSurface(int surfaceIndex, const Position vertexPosition[8], const bool* pGameOfLifeBitmap) noexcept;
+        void UpdateTexture(int faceIndex) noexcept;
+        void PutFace(shapoco::gfx3d::Graphics3D& g3d, int faceIndex) noexcept;
 
     private:
-        GetSprite m_GetSprite;
+        static constexpr int FaceCount = 6;
+        static constexpr int CellCount = 32; // 1辺のマス目。1マスがテクスチャの1画素になる
+
         const Position m_Position;
         const int m_Length;
 
-        Vector3d m_Vertex[8];
         Axes3d m_Attitude;
         Axes3d m_AttitudeDelta;
 
-        const Vector3d m_WorldPosition = { 0.0, 0.0, 0.0 };
         const float m_Acceleration = 0.99;
 
-        static const int BufferWidth = 64;
-        static const int BufferHeight = 64;
-        alignas(32) uint16_t m_Buffer[BufferWidth * BufferHeight];
+        // 面ごとのテクスチャ。描画が終わるまで参照されるので、メンバーとして持つ
+        uint16_t m_Pixels[FaceCount][CellCount * CellCount];
+        shapoco::gfx2d::Texture m_Texture[FaceCount];
+        shapoco::gfx3d::Material m_Material[FaceCount];
     };
 
     class InputEvent : public MFW::IObject
@@ -130,7 +115,6 @@ namespace detail {
 
     public:
         virtual void Update() noexcept final;
-        virtual void Draw() noexcept final {}
         virtual uint8_t GetTypeValue() const noexcept final
         {
             return 0;

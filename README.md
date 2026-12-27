@@ -15,7 +15,13 @@
 
 M5Core2 でのみ動作確認しています。
 
+## ドキュメント
+
+* [ビルドと書き込みの手順](docs/setup.md)
+* [描画のしくみ](docs/rendering.md)
+
 ## 依存ライブラリ
 
 * [m5stack/M5Core2](https://github.com/m5stack/M5Core2)
 * [lovyan03/LovyanGFX](https://github.com/lovyan03/LovyanGFX)
+* [shapoco/shapo-gfx](https://github.com/shapoco/shapo-gfx)
