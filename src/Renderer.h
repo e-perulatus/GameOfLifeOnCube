@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <shapoco/gfx2d/gfx2d.hpp>
 #include <shapoco/gfx3d/gfx3d.hpp>
@@ -37,7 +38,11 @@ public:
         virtual void Send(int x, int y, int width, int rows, const uint16_t* pPixels) noexcept = 0;
     };
 
-    bool Initialize() noexcept;
+    // 3Dレンダラーの作業メモリの大きさ
+    static constexpr size_t ArenaSize = 72 * 1024;
+
+    // pArena: ArenaSize バイト。毎コマ何度も読み書きするので、内蔵メモリに置く
+    bool Initialize(void* pArena) noexcept;
     void BeginFrame() noexcept;
     void DrawStrips(int core, Output& output) noexcept;
     void EndFrame() noexcept;
@@ -45,8 +50,6 @@ public:
 private:
     shapoco::gfx3d::Graphics3D m_Graphics3D;
 
-    // 3Dレンダラーの作業メモリ。ライブラリは自分でメモリを確保しない
-    alignas(8) uint8_t m_Arena[32 * 1024];
     // コアごとに2本を交互に使う (コマをまたいでも続きから)。DMAで転送するので、4バイト境界に置く
     alignas(4) uint16_t m_Strip[CoreCount][2][ViewWidth * StripRows];
     int m_StripIndex[CoreCount] = {};

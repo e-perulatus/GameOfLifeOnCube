@@ -4,17 +4,17 @@
 namespace g2 = shapoco::gfx2d;
 namespace g3 = shapoco::gfx3d;
 
-bool Renderer::Initialize() noexcept
+bool Renderer::Initialize(void* pArena) noexcept
 {
-    auto config = g3::defaultConfig(ScreenWidth, ScreenHeight, m_Arena, sizeof(m_Arena));
+    if (pArena == nullptr)
+    {
+        return false;
+    }
+
+    // ライブラリは自分でメモリを確保しないので、作業メモリを渡す
+    auto config = g3::defaultConfig(ScreenWidth, ScreenHeight, pArena, ArenaSize);
     config.renderContexts = CoreCount; // render() を同時に呼ぶ数
     m_Graphics3D.init(config);
-
-    // 遠近のない平行投影。画面の中心が原点で、3D空間の1が画面の1ピクセルになる
-    m_Graphics3D.setOrthographicProjection(
-        -ScreenWidth / 2.0f, ScreenWidth / 2.0f,
-        -ScreenHeight / 2.0f, ScreenHeight / 2.0f,
-        1.0f, 1000.0f);
 
     // 3Dのない所を塗りつぶさず、先に描いた2Dの背景を残す
     m_Graphics3D.disableClear();
@@ -24,7 +24,7 @@ bool Renderer::Initialize() noexcept
 
 void Renderer::BeginFrame() noexcept
 {
-    // 面の登録。頂点の座標変換はここで済み、結果が作業メモリに残る
+    // カメラの設定と面の登録。頂点の座標変換はここで済み、結果が作業メモリに残る
     m_Graphics3D.beginScene();
     MFW::BuildScene(m_Graphics3D);
     m_Graphics3D.endScene();
