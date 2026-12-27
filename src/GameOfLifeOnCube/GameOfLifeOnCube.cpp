@@ -1,7 +1,12 @@
+#include <array>
+#include <cstddef>
 #include <cstring>
 #include <random>
 #include "Type.h"
 #include "../GameOfLifeOnCube.h"
+
+namespace g2 = shapoco::gfx2d;
+namespace g3 = shapoco::gfx3d;
 
 namespace Gol3d{
 
@@ -222,105 +227,11 @@ namespace {
         ret.z = Transform(dstAxes, dstVec, srcAxes.z);
         return ret;
     }
-
-    inline void MakeInverse3x3(float matrix[3][3])
-    {
-        // elementary row operations
-        for (int k = 0; k < 3; k++)
-        {
-            float t = matrix[k][k];
-            
-            for (int i = 0; i < 3; i++)
-            {
-                matrix[k][i] /= t;
-            }
-
-            matrix[k][k] = 1 / t;
-
-            for (int j = 0; j < 3; j++)
-            {
-                if (j != k)
-                {
-                    float u = matrix[j][k];
-                    
-                    for (int i = 0; i < 3; i++)
-                    {
-                        if (i != k)
-                        {
-                            matrix[j][i] -= matrix[k][i] * u;
-                        }
-                        else
-                        {
-                            matrix[j][i] = -u / t;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    inline void SolveAffineCoefficient(FPosition src[3], FPosition dst[3], float affine[6])
-    {
-        // least squares method
-
-        float rhsx[3] = {};
-        float rhsy[3] = {};
-
-        float matrix[3][3] = {};
-
-        for (int i = 0; i < 3; i++)
-        {
-            auto u = src[i].x;
-            auto v = src[i].y;
-            auto uv = u * v;
-            auto x = dst[i].x;
-            auto y = dst[i].y;
-
-            matrix[0][0] += u * u;
-            matrix[0][1] += uv;
-            matrix[0][2] += u;
-            matrix[1][0] += uv;
-            matrix[1][1] += v * v;
-            matrix[1][2] += v;
-            matrix[2][0] += u;
-            matrix[2][1] += v;
-            matrix[2][2] += 1;
-    
-            rhsx[0] += x * u;
-            rhsx[1] += x * v;
-            rhsx[2] += x;
-
-            rhsy[0] += y * u;
-            rhsy[1] += y * v;
-            rhsy[2] += y;
-        }
-
-        MakeInverse3x3(matrix);
-
-        affine[0] = matrix[0][0] * rhsx[0] + matrix[0][1] * rhsx[1] + matrix[0][2] * rhsx[2];
-        affine[1] = matrix[1][0] * rhsx[0] + matrix[1][1] * rhsx[1] + matrix[1][2] * rhsx[2];
-        affine[2] = matrix[2][0] * rhsx[0] + matrix[2][1] * rhsx[1] + matrix[2][2] * rhsx[2];
-
-        affine[3] = matrix[0][0] * rhsy[0] + matrix[0][1] * rhsy[1] + matrix[0][2] * rhsy[2];
-        affine[4] = matrix[1][0] * rhsy[0] + matrix[1][1] * rhsy[1] + matrix[1][2] * rhsy[2];
-        affine[5] = matrix[2][0] * rhsy[0] + matrix[2][1] * rhsy[1] + matrix[2][2] * rhsy[2];
-    }
 }
 
 namespace {
 
     int g_SelectedIconKind = -1;
-
-    const uint8_t g_Alpha = 150;
-    const uint8_t g_BgAlpha = 100;
-
-    const Axes3d CameraAttitude = {
-        { 1.0, 0.0, 0.0 },
-        { 0.0, 1.0, 0.0 },
-        { 0.0, 0.0, 1.0 }
-    };
-
-    const Vector3d CameraWorldPosition = { 0.0, 0.0, -3.0 };
 
     Position g_LastMove = {};
 }
@@ -328,9 +239,8 @@ namespace {
 namespace detail {
 
     template <const IconContext& Context>
-    IconBase<Context>::IconBase(GetSprite getSprite, Position position) noexcept
-        : m_GetSprite(getSprite)
-        , m_Position(position)
+    IconBase<Context>::IconBase(Position position) noexcept
+        : m_Position(position)
         , m_Kind(Context.kind)
     {
     }
@@ -349,44 +259,118 @@ namespace detail {
     }
 
     template <const IconContext& Context>
-    void IconBase<Context>::Draw() noexcept
+    void IconBase<Context>::DrawForeground(g2::Graphics2D& g2d) noexcept
     {
-        std::memcpy(m_Buffer, m_Selected ? Context.pImageForOn : Context.pImageForOff, sizeof(uint16_t) * Context.rect.width * Context.rect.height);
-        m_GetSprite()->PushImageWithAlphaBlend(m_Buffer, Context.rect, m_Position, g_Alpha, g_BgAlpha);
+        g2d.drawImage(m_Selected ? Context.imageForOn : Context.imageForOff, m_Position.x, m_Position.y);
     }
 
-    constexpr static const uint16_t StartIconOnImage[IconWidth * IconHeight] = {
+    constexpr static const int IconWidth = 36;
+    constexpr static const int IconHeight = 36;
+
+    // アイコンの元データ (RGB565、上位と下位のバイトが逆) を ARGB4444 に変換する。
+    // 濃さを画素ごとに持たせておくと、drawImage() だけで半透明に重なる。
+    // constexpr なのでコンパイル時に計算され、結果はフラッシュに置かれる
+    template <std::size_t Size>
+    constexpr std::array<uint16_t, Size> ToArgb4444(const uint16_t (&source)[Size])
+    {
+        constexpr uint16_t TransparentColor = 0x2001; // 元データで「何も描かない」を表す色
+        std::array<uint16_t, Size> ret = {};
+        for (std::size_t i = 0; i < Size; i++)
+        {
+            if (source[i] == TransparentColor)
+            {
+                continue; // A = 0 のまま
+            }
+            const uint16_t color = static_cast<uint16_t>(source[i] << 8 | source[i] >> 8);
+            const uint16_t alpha = color == 0 ? 6 : 9; // 黒は 6/15、ほかは 9/15 の濃さ
+            const uint16_t r = color >> 12;
+            const uint16_t g = (color >> 7) & 0xF;
+            const uint16_t b = (color >> 1) & 0xF;
+            ret[i] = static_cast<uint16_t>(alpha << 12 | r << 8 | g << 4 | b);
+        }
+        return ret;
+    }
+
+    template <std::size_t Size>
+    g2::Texture MakeIconTexture(const std::array<uint16_t, Size>& image)
+    {
+        return g2::makeTexture(g2::PixelFormat::ARGB4444, IconWidth, IconHeight, image.data());
+    }
+
+    constexpr static const uint16_t StartIconOnSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/StartOn.h"
     };
-    constexpr static const uint16_t StartIconOffImage[IconWidth * IconHeight] = {
+    constexpr static const auto StartIconOnImage = ToArgb4444(StartIconOnSource);
+
+    constexpr static const uint16_t StartIconOffSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/StartOff.h"
     };
+    constexpr static const auto StartIconOffImage = ToArgb4444(StartIconOffSource);
 
-    const IconContext StartIconContext = { 0, StartIconOnImage, StartIconOffImage, { IconWidth, IconHeight } };
+    const IconContext StartIconContext = { 0, MakeIconTexture(StartIconOnImage), MakeIconTexture(StartIconOffImage) };
 
-    constexpr static const uint16_t PauseIconOnImage[IconWidth * IconHeight] = {
+    constexpr static const uint16_t PauseIconOnSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/PauseOn.h"
     };
-    constexpr static const uint16_t PauseIconOffImage[IconWidth * IconHeight] = {
+    constexpr static const auto PauseIconOnImage = ToArgb4444(PauseIconOnSource);
+
+    constexpr static const uint16_t PauseIconOffSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/PauseOff.h"
     };
-    const IconContext PauseIconContext = { 1, PauseIconOnImage, PauseIconOffImage, { IconWidth, IconHeight } };
+    constexpr static const auto PauseIconOffImage = ToArgb4444(PauseIconOffSource);
 
-    constexpr static const uint16_t RandomizeIconOnImage[IconWidth * IconHeight] = {
+    const IconContext PauseIconContext = { 1, MakeIconTexture(PauseIconOnImage), MakeIconTexture(PauseIconOffImage) };
+
+    constexpr static const uint16_t RandomizeIconOnSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/RandomizeOn.h"
     };
-    constexpr static const uint16_t RandomizeIconOffImage[IconWidth * IconHeight] = {
+    constexpr static const auto RandomizeIconOnImage = ToArgb4444(RandomizeIconOnSource);
+
+    constexpr static const uint16_t RandomizeIconOffSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/RandomizeOff.h"
     };
-    const IconContext RandomizeIconContext = { 2, RandomizeIconOnImage, RandomizeIconOffImage, { IconWidth, IconHeight } };
+    constexpr static const auto RandomizeIconOffImage = ToArgb4444(RandomizeIconOffSource);
+
+    const IconContext RandomizeIconContext = { 2, MakeIconTexture(RandomizeIconOnImage), MakeIconTexture(RandomizeIconOffImage) };
 
 }
 
-    Cube::Cube(GetSprite getSprite, Position position, int length, long seed) noexcept
-    : m_GetSprite(getSprite)
-    , m_Position(position)
-    , m_Length(length)
-    , m_Vertex{
+namespace {
+
+    constexpr static const uint16_t BackGroundImageL[36 * 200] =
+    {
+#include "GameOfLifeOnCube/Data/BackGround/L.h"
+    };
+
+    constexpr static const uint16_t BackGroundImageM[200 * 200] =
+    {
+#include "GameOfLifeOnCube/Data/BackGround/M.h"
+    };
+
+    constexpr static const uint16_t BackGroundImageR[36 * 200] =
+    {
+#include "GameOfLifeOnCube/Data/BackGround/R.h"
+    };
+
+}
+
+    BackGround::BackGround(Position position) noexcept
+    : m_Position(position)
+    {
+    }
+
+    void BackGround::DrawBackground(g2::Graphics2D& g2d) noexcept
+    {
+        constexpr auto Format = g2::PixelFormat::RGB565_SWAPPED;
+        g2d.drawImage(g2::makeTexture(Format,  36, 200, BackGroundImageL), m_Position.x,       m_Position.y);
+        g2d.drawImage(g2::makeTexture(Format, 200, 200, BackGroundImageM), m_Position.x +  36, m_Position.y);
+        g2d.drawImage(g2::makeTexture(Format,  36, 200, BackGroundImageR), m_Position.x + 236, m_Position.y);
+    }
+
+namespace {
+
+    // キューブの座標は、右が+x、下が+y、画面の奥が+z
+    const g3::vec3f CubeVertex[8] = {
         { -1.0,  1.0, -1.0 },
         {  1.0,  1.0, -1.0 },
         {  1.0,  1.0,  1.0 },
@@ -395,7 +379,46 @@ namespace detail {
         {  1.0, -1.0, -1.0 },
         {  1.0, -1.0,  1.0 },
         { -1.0, -1.0,  1.0 }
+    };
+
+    struct CubeFace
+    {
+        uint8_t vertex[4];   // テクスチャの左上、右上、右下、左下に当たる頂点
+        Vector3d normal;     // 面の外向き
+        uint16_t aliveColor; // ARGB4444。A = 9 (9/15 の濃さ)
+    };
+
+    const CubeFace CubeFaces[6] = {
+        { { 0, 1, 5, 4 }, {  0.0,  0.0, -1.0 }, 0x9F00 },
+        { { 1, 2, 6, 5 }, {  1.0,  0.0,  0.0 }, 0x90F0 },
+        { { 2, 3, 7, 6 }, {  0.0,  0.0,  1.0 }, 0x900F },
+        { { 3, 0, 4, 7 }, { -1.0,  0.0,  0.0 }, 0x9FF0 },
+        { { 3, 2, 1, 0 }, {  0.0,  1.0,  0.0 }, 0x90FF },
+        { { 4, 5, 6, 7 }, {  0.0, -1.0,  0.0 }, 0x9F0F },
+    };
+
+    const uint16_t DeadColor = 0x6000; // 黒、6/15 の濃さ
+
+    // キューブの姿勢を、ShapoGFX の行列 (列優先) に直す。
+    // ShapoGFX は上が+y、手前が+zなので、yとzの符号を反転する
+    g3::mat4f ToMatrix(const Axes3d& axes) noexcept
+    {
+        const Vector3d column[3] = { axes.x, axes.y, axes.z };
+        auto ret = g3::mat4f::identity();
+        for (int i = 0; i < 3; i++)
+        {
+            ret.m[i * 4 + 0] =  column[i].x;
+            ret.m[i * 4 + 1] = -column[i].y;
+            ret.m[i * 4 + 2] = -column[i].z;
+        }
+        return ret;
     }
+
+}
+
+    Cube::Cube(Position position, int length, long seed) noexcept
+    : m_Position(position)
+    , m_Length(length)
     , m_Attitude{
         { 1.0, 0.0, 0.0 },
         { 0.0, 1.0, 0.0 },
@@ -408,6 +431,21 @@ namespace detail {
     }
     {
         GetGameOfLife(seed);
+
+        static_assert(CellCount == GameOfLifeCol && CellCount == GameOfLifeRow, "1 cell = 1 texel");
+
+        for (int i = 0; i < FaceCount; i++)
+        {
+            m_Texture[i] = g2::makeTexture(g2::PixelFormat::ARGB4444, CellCount, CellCount, m_Pixels[i]);
+
+            auto& material = m_Material[i];
+            material = {};
+            material.diffuse = { 1, 1, 1, 1 }; // 照明を使わないので、テクスチャの色がそのまま出る
+            material.texture = &m_Texture[i];
+            material.blendMode = g3::BlendMode::ALPHA;
+            // 半透明で裏側の面も透けて見えるので、両面を描く
+            material.flags = g3::MaterialFlags::TEXTURE | g3::MaterialFlags::DOUBLE_SIDED;
+        }
     }
 
     void Cube::Update() noexcept
@@ -448,168 +486,63 @@ namespace detail {
         m_Attitude = Normalize(Transform(nextAttitude, { 0, 0, 0 }, m_Attitude));
     }
 
-    void Cube::Draw() noexcept
+    void Cube::BuildScene(g3::Graphics3D& g3d) noexcept
     {
-        Position vertexPosition[8];
-        float zmax = 0;
-        int zIndex = 0;
-        for (int i = 0; i < 8; i++)
+        g3d.pushState();
+        g3d.loadIdentity();
+        g3d.translate(m_Position.x, m_Position.y, -500.0f); // カメラは原点から-zを向いている
+        g3d.scale(m_Length * 0.5f, m_Length * 0.5f, m_Length * 0.5f);
+        g3d.transform(ToMatrix(m_Attitude));
+
+        // 半透明は奥から順に重ねないと色が変わる。奥を向いた面のレイヤー、手前を向いた面の
+        // レイヤーの順に開くと、後のレイヤーが必ず上に重なる。同じ向きの面どうしは画面上で
+        // 重ならないので、奥行きの比較 (depth) は要らない
+        for (const bool facesViewer : { false, true })
         {
-            auto vertex = Transform(m_Attitude, m_WorldPosition, m_Vertex[i]);
-            vertex = Transform(CameraAttitude, CameraWorldPosition, vertex);
-            vertexPosition[i] = NormalizePosition(vertex.x, vertex.y);
-            if (zmax < vertex.z)
+            g3d.beginLayer(g3::LayerFlags::NO_DEPTH);
+            for (int i = 0; i < FaceCount; i++)
             {
-                zmax = vertex.z;
-                zIndex = i;
+                const auto normal = Transform(m_Attitude, { 0, 0, 0 }, CubeFaces[i].normal);
+                if ((normal.z < 0) == facesViewer)
+                {
+                    UpdateTexture(i);
+                    PutFace(g3d, i);
+                }
             }
         }
+        g3d.endLayer();
+        g3d.popState();
+    }
 
-        switch (zIndex)
+    void Cube::UpdateTexture(int faceIndex) noexcept
+    {
+        const bool* pCells = GetGameOfLife().GetCurrent(faceIndex);
+        for (int i = 0; i < CellCount * CellCount; i++)
         {
-        case 0:
-            DrawSurface(0, vertexPosition, GetGameOfLife().GetCurrent(0));
-            DrawSurface(3, vertexPosition, GetGameOfLife().GetCurrent(3));
-            DrawSurface(4, vertexPosition, GetGameOfLife().GetCurrent(4));
-            DrawSurface(1, vertexPosition, GetGameOfLife().GetCurrent(1));
-            DrawSurface(2, vertexPosition, GetGameOfLife().GetCurrent(2));
-            DrawSurface(5, vertexPosition, GetGameOfLife().GetCurrent(5));
-            break;
-        case 1:
-            DrawSurface(0, vertexPosition, GetGameOfLife().GetCurrent(0));
-            DrawSurface(1, vertexPosition, GetGameOfLife().GetCurrent(1));
-            DrawSurface(4, vertexPosition, GetGameOfLife().GetCurrent(4));
-            DrawSurface(2, vertexPosition, GetGameOfLife().GetCurrent(2));
-            DrawSurface(3, vertexPosition, GetGameOfLife().GetCurrent(3));
-            DrawSurface(5, vertexPosition, GetGameOfLife().GetCurrent(5));
-            break;
-        case 2:
-            DrawSurface(1, vertexPosition, GetGameOfLife().GetCurrent(1));
-            DrawSurface(2, vertexPosition, GetGameOfLife().GetCurrent(2));
-            DrawSurface(4, vertexPosition, GetGameOfLife().GetCurrent(4));
-            DrawSurface(0, vertexPosition, GetGameOfLife().GetCurrent(0));
-            DrawSurface(3, vertexPosition, GetGameOfLife().GetCurrent(3));
-            DrawSurface(5, vertexPosition, GetGameOfLife().GetCurrent(5));
-            break;
-        case 3:
-            DrawSurface(2, vertexPosition, GetGameOfLife().GetCurrent(2));
-            DrawSurface(3, vertexPosition, GetGameOfLife().GetCurrent(3));
-            DrawSurface(4, vertexPosition, GetGameOfLife().GetCurrent(4));
-            DrawSurface(0, vertexPosition, GetGameOfLife().GetCurrent(0));
-            DrawSurface(1, vertexPosition, GetGameOfLife().GetCurrent(1));
-            DrawSurface(5, vertexPosition, GetGameOfLife().GetCurrent(5));
-            break;
-        case 4:
-            DrawSurface(0, vertexPosition, GetGameOfLife().GetCurrent(0));
-            DrawSurface(3, vertexPosition, GetGameOfLife().GetCurrent(3));
-            DrawSurface(5, vertexPosition, GetGameOfLife().GetCurrent(5));
-            DrawSurface(1, vertexPosition, GetGameOfLife().GetCurrent(1));
-            DrawSurface(2, vertexPosition, GetGameOfLife().GetCurrent(2));
-            DrawSurface(4, vertexPosition, GetGameOfLife().GetCurrent(4));
-            break;
-        case 5:
-            DrawSurface(0, vertexPosition, GetGameOfLife().GetCurrent(0));
-            DrawSurface(1, vertexPosition, GetGameOfLife().GetCurrent(1));
-            DrawSurface(5, vertexPosition, GetGameOfLife().GetCurrent(5));
-            DrawSurface(2, vertexPosition, GetGameOfLife().GetCurrent(2));
-            DrawSurface(3, vertexPosition, GetGameOfLife().GetCurrent(3));
-            DrawSurface(4, vertexPosition, GetGameOfLife().GetCurrent(4));
-            break;
-        case 6:
-            DrawSurface(1, vertexPosition, GetGameOfLife().GetCurrent(1));
-            DrawSurface(2, vertexPosition, GetGameOfLife().GetCurrent(2));
-            DrawSurface(5, vertexPosition, GetGameOfLife().GetCurrent(5));
-            DrawSurface(0, vertexPosition, GetGameOfLife().GetCurrent(0));
-            DrawSurface(3, vertexPosition, GetGameOfLife().GetCurrent(3));
-            DrawSurface(4, vertexPosition, GetGameOfLife().GetCurrent(4));
-            break;
-        case 7:
-            DrawSurface(2, vertexPosition, GetGameOfLife().GetCurrent(2));
-            DrawSurface(3, vertexPosition, GetGameOfLife().GetCurrent(3));
-            DrawSurface(5, vertexPosition, GetGameOfLife().GetCurrent(5));
-            DrawSurface(0, vertexPosition, GetGameOfLife().GetCurrent(0));
-            DrawSurface(1, vertexPosition, GetGameOfLife().GetCurrent(1));
-            DrawSurface(4, vertexPosition, GetGameOfLife().GetCurrent(4));
-            break;
-        default:
-            break;
+            m_Pixels[faceIndex][i] = pCells[i] ? CubeFaces[faceIndex].aliveColor : DeadColor;
         }
     }
 
-    inline void Cube::DrawSurface(int surfaceIndex, const Position* pVertexPosition, const bool* pGameOfLifeBitmap) noexcept
+    void Cube::PutFace(g3::Graphics3D& g3d, int faceIndex) noexcept
     {
-        int _vertex[3] = {};
-        uint16_t _color = 0;
+        const auto& face = CubeFaces[faceIndex];
+        const g3::vec3f normal = { face.normal.x, face.normal.y, face.normal.z };
 
-        switch (surfaceIndex)
-        {
-        case 0:
-            _vertex[0] = 0;
-            _vertex[1] = 1;
-            _vertex[2] = 4;
-            _color = SwappedColor(RgbTo16bitColor(255,   0,   0));
-            break;
-        case 1:
-            _vertex[0] = 1;
-            _vertex[1] = 2;
-            _vertex[2] = 5;
-            _color = SwappedColor(RgbTo16bitColor(  0, 255,   0));
-            break;
-        case 2:
-            _vertex[0] = 2;
-            _vertex[1] = 3;
-            _vertex[2] = 6;
-            _color = SwappedColor(RgbTo16bitColor(  0,   0, 255));
-            break;
-        case 3:
-            _vertex[0] = 3;
-            _vertex[1] = 0;
-            _vertex[2] = 7;
-            _color = SwappedColor(RgbTo16bitColor(255, 255,   0));
-            break;
-        case 4:
-            _vertex[0] = 3;
-            _vertex[1] = 2;
-            _vertex[2] = 0;
-            _color = SwappedColor(RgbTo16bitColor(  0, 255, 255));
-            break;
-        case 5:
-            _vertex[0] = 4;
-            _vertex[1] = 5;
-            _vertex[2] = 7;
-            _color = SwappedColor(RgbTo16bitColor(255,   0, 255));
-            break;
-        default:
-            break;
-        }
-
-        FPosition _src[3] = { { 0.0, 0.0 }, { static_cast<float>(BufferWidth), 0.0 }, { 0.0, static_cast<float>(BufferHeight) } };
-        FPosition _dst[3] = { 
-            { static_cast<float>(pVertexPosition[_vertex[0]].x), static_cast<float>(pVertexPosition[_vertex[0]].y) },
-            { static_cast<float>(pVertexPosition[_vertex[1]].x), static_cast<float>(pVertexPosition[_vertex[1]].y) },
-            { static_cast<float>(pVertexPosition[_vertex[2]].x), static_cast<float>(pVertexPosition[_vertex[2]].y) },
+        // uv はテクスチャ上の位置 (0から1)。4つの頂点に四隅を割り当てると、間はライブラリが補間する
+        const g3::Vertex vertices[4] = {
+            { CubeVertex[face.vertex[0]], normal, { 0, 0 }, g3::VERTEX_WHITE },
+            { CubeVertex[face.vertex[1]], normal, { 1, 0 }, g3::VERTEX_WHITE },
+            { CubeVertex[face.vertex[2]], normal, { 1, 1 }, g3::VERTEX_WHITE },
+            { CubeVertex[face.vertex[3]], normal, { 0, 1 }, g3::VERTEX_WHITE },
         };
+        static const uint16_t Indices[6] = { 0, 1, 2, 0, 2, 3 }; // 四角形を三角形2枚にする
 
-        float _affine[6] = {};
-        SolveAffineCoefficient(_src, _dst, _affine);
-
-        for (int y = 0; y < BufferHeight; y++)
-        {
-            for (int x = 0; x < BufferWidth; x++)
-            {
-                int sy = y >> 1; // / (BufferHeight / GameOfLifeCol)
-                int sx = x >> 1; // / (BufferWidth / GameOfLifeRow)
-                m_Buffer[y * BufferWidth + x] = pGameOfLifeBitmap[sy * GameOfLifeRow + sx] ? _color : ColorBlack;
-            }
-        }
-
-        m_GetSprite()->PushImageAffineWithAlphaBlend(m_Buffer, { BufferWidth, BufferHeight }, _affine, g_Alpha, g_BgAlpha);
-    }
-
-    inline Position Cube::NormalizePosition(float x, float y) const noexcept
-    {
-        auto halfLength = m_Length >> 1;
-        return { static_cast<int>(x * halfLength + m_Position.x), static_cast<int>(y * halfLength + m_Position.y) };
+        const g3::VertexBuffer vertexBuffer = { 4, vertices };
+        const g3::Primitive primitive = {
+            g3::PrimitiveType::TRIANGLES, 0, 6, &vertexBuffer, Indices, &m_Material[faceIndex]
+        };
+        // 変換した結果はこの中でレンダラーに写されるので、頂点はローカル変数でよい
+        g3d.putPrimitive(primitive);
     }
 
     InputEvent::InputEvent(IInput* pInput) noexcept

@@ -1,41 +1,24 @@
 #include <Arduino.h>
+
+// M5Core2.h は BLACK や RED などを #define する。ShapoGFX にも同じ名前の定数があり、
+// 後から読むとコンパイルエラーになるため、ShapoGFX を使うヘッダーを先に読む
+#include "MFrameWork.h"
+#include "GameOfLifeOnCube.h"
+#include "Renderer.h"
+
 #include <M5Core2.h>
 
 #define LGFX_M5STACK_CORE2
 #include <LovyanGFX.hpp>
 #include <LGFX_AUTODETECT.hpp>
 
-#include "MFrameWork.h"
-#include "GameOfLifeOnCube.h"
-
 namespace {
     LGFX g_Lcd;
-    LGFX_Sprite g_BaseSprite[2] = {
-        LGFX_Sprite(&g_Lcd),
-        LGFX_Sprite(&g_Lcd)
-    };
+    Renderer g_Renderer;
 
-    QueueHandle_t g_Queue = NULL;
-    uint32_t g_FrameCount = 0;
-}
-
-namespace {
-
-    constexpr static const uint16_t BackGroundImageL[36 * 200] = 
-    {
-#include "GameOfLifeOnCube\Data\BackGround\L.h"
-    };
-
-    constexpr static const uint16_t BackGroundImageM[200 * 200] = 
-    {
-#include "GameOfLifeOnCube\Data\BackGround\M.h"
-    };
-
-    constexpr static const uint16_t BackGroundImageR[36 * 200] = 
-    {
-#include "GameOfLifeOnCube\Data\BackGround\R.h"
-    };
-
+    // 世代と回転は1コマに1回進む。描画が速くなっても動きの速さが変わらないように、
+    // コマの間隔を固定する (毎秒25回)
+    constexpr uint32_t FrameInterval = 1000000 / 25; // マイクロ秒
 }
 
 namespace {
@@ -76,137 +59,77 @@ namespace {
         mutable Point m_PrevPressPoint;
     } g_Input;
 
-    class SpriteImpl : public Gol3d::ISprite
+    // 描き終わった帯を液晶に送る
+    class LcdOutput : public Renderer::Output
     {
     public:
-        SpriteImpl(LGFX_Sprite* pImpl) : m_pImpl(pImpl) {}
-        virtual void PushImageWithAlphaBlend(uint16_t *pImage, Gol3d::Rect rect, Gol3d::Position pos, uint8_t alpha, uint8_t bgAlpha) noexcept final
+        void Initialize() noexcept
         {
-            if (alpha != 255)
-            {
-                for (int y = 0; y < rect.height; y++)
-                {
-                    for (int x = 0; x < rect.width; x++)
-                    {
-                        const int i = y * rect.width + x;
-
-                        const uint16_t color = pImage[i];
-                        const uint16_t bgColor = Gol3d::SwappedColor(static_cast<uint16_t>(m_pImpl->readPixelValue(x + pos.x, y + pos.y)));
-
-                        if (color == Gol3d::ColorTransparent)
-                        {
-                            pImage[i] = Gol3d::SwappedColor(bgColor);
-                        }
-                        else
-                        {
-                            auto color565 = Gol3d::SwappedColor(color);
-                            color565 = AlphaBlend(color != Gol3d::ColorBlack ? alpha : bgAlpha, color565, bgColor);
-                            pImage[i] = Gol3d::SwappedColor(color565);
-                        }
-                    }
-                }
-            }
-            
-            m_pImpl->pushImage(pos.x, pos.y, rect.width, rect.height, pImage);
+            m_Mutex = xSemaphoreCreateMutex();
         }
 
-        virtual void PushImageAffineWithAlphaBlend(uint16_t* pImage, Gol3d::Rect rect, float affine[6], uint8_t alpha, uint8_t bgAlpha) noexcept final
+        virtual void Send(int x, int y, int width, int rows, const uint16_t* pPixels) noexcept final
         {
-            if (alpha != 255)
-            {
-                for (int y = 0; y < rect.height; y++)
-                {
-                    for (int x = 0; x < rect.width; x++)
-                    {
-                        const int dx = (int)(affine[0] * x + affine[1] * y + affine[2]);
-                        const int dy = (int)(affine[3] * x + affine[4] * y + affine[5]);
-                        const uint16_t color = pImage[y * rect.width + x];
-                        const uint16_t bgColor = Gol3d::SwappedColor(static_cast<uint16_t>(m_pImpl->readPixelValue(dx, dy)));
-                        if (color == Gol3d::ColorTransparent)
-                        {
-                            pImage[y * rect.width + x] = Gol3d::SwappedColor(bgColor);
-                        }
-                        else
-                        {
-                            auto color565 = Gol3d::SwappedColor(color);
-                            color565 = AlphaBlend(color != Gol3d::ColorBlack ? alpha : bgAlpha, color565, bgColor);
-                            pImage[y * rect.width + x] = Gol3d::SwappedColor(color565);
-                        }
-                    }
-                }
-            }
+            // 液晶への線は1本なので、2つのコアが同時に使わないようにする
+            xSemaphoreTake(m_Mutex, portMAX_DELAY);
 
-            m_pImpl->pushImageAffine(affine, rect.width, rect.height, pImage);
+            // 1つ前の帯が送り終わるのを待ってから、DMAで転送を始める。
+            // 転送はCPUを使わずに進むので、その間に次の帯を描ける
+            g_Lcd.waitDMA();
+            g_Lcd.pushImageDMA(x, y, width, rows, reinterpret_cast<const lgfx::swap565_t*>(pPixels));
+
+            xSemaphoreGive(m_Mutex);
         }
 
     private:
-        static uint16_t AlphaBlend(uint8_t alpha, uint16_t fgc, uint16_t bgc)
-        {
-            uint16_t fgR = ((fgc >> 10) & 0x3E) + 1;
-            uint16_t fgG = ((fgc >>  4) & 0x7E) + 1;
-            uint16_t fgB = ((fgc <<  1) & 0x3E) + 1;
+        SemaphoreHandle_t m_Mutex = nullptr;
+    } g_LcdOutput;
 
-            uint16_t bgR = ((bgc >> 10) & 0x3E) + 1;
-            uint16_t bgG = ((bgc >>  4) & 0x7E) + 1;
-            uint16_t bgB = ((bgc <<  1) & 0x3E) + 1;
+    // loop() はコア1で動く。コア0ではこのタスクが、同じコマの帯を手分けして描く
+    TaskHandle_t g_DrawTask = nullptr;
+    SemaphoreHandle_t g_DrawTaskDone = nullptr;
 
-            uint16_t r = (((fgR * alpha) + (bgR * (255 - alpha))) >> 9);
-            uint16_t g = (((fgG * alpha) + (bgG * (255 - alpha))) >> 9);
-            uint16_t b = (((fgB * alpha) + (bgB * (255 - alpha))) >> 9);
-
-            return (r << 11) | (g << 5) | (b << 0);
-        }
-
-        LGFX_Sprite* m_pImpl;
-    };
-    
-    SpriteImpl g_MySprite[2] = {
-        SpriteImpl(&g_BaseSprite[0]),
-        SpriteImpl(&g_BaseSprite[1])
-    };
-
-    Gol3d::ISprite* GetSprite() noexcept
+    void DrawTaskFunction(void*)
     {
-        return &g_MySprite[g_FrameCount % 2];
+        while (true)
+        {
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // DrawFrame() の合図を待つ
+            g_Renderer.DrawStrips(0, g_LcdOutput);
+            xSemaphoreGive(g_DrawTaskDone);
+        }
     }
 
-}
-
-void DrawTaskFunction(void*)
-{
-    uint32_t drawFrameCountPerSecond = 0;
-    uint32_t drawFrameCount = 0;
-    auto startTick = micros();
-
-    while (true)
+    void DrawFrame() noexcept
     {
-        while (uxQueueMessagesWaiting(::g_Queue) == 0)
-        {
-            delay(1);
-        }
+        g_Lcd.startWrite();
+        g_Renderer.BeginFrame();
 
-        ::g_BaseSprite[(g_FrameCount + 1) % 2].pushSprite(24, 20);
-        g_Lcd.setCursor(10, 10);
-        g_Lcd.printf("fps: %2d\n", drawFrameCountPerSecond);
-        drawFrameCount++;
+        xTaskNotifyGive(g_DrawTask);
+        g_Renderer.DrawStrips(1, g_LcdOutput);
+        xSemaphoreTake(g_DrawTaskDone, portMAX_DELAY); // コア0が描き終わるのを待つ
 
-        auto currentTick = micros();
-        auto elapsedTick = currentTick - startTick;
-        if (elapsedTick < 0)
-        {
-            startTick = currentTick;
-            drawFrameCount = 0;
-        }
-        else if (elapsedTick >= 1000000ULL)
-        {
-            startTick = currentTick;
-            drawFrameCountPerSecond = drawFrameCount;
-            drawFrameCount = 0;
-        }
-
-        int command = 0;
-        xQueueReceive(g_Queue, &command, 0);
+        g_Renderer.EndFrame();
+        g_Lcd.waitDMA(); // 最後の帯の転送が終わるのを待つ
+        g_Lcd.endWrite();
     }
+
+    void DrawFrameRate(uint32_t drawTime) noexcept
+    {
+        static uint32_t s_FrameCount = 0;
+        static uint32_t s_StartTime = micros();
+
+        s_FrameCount++;
+        const uint32_t now = micros();
+        if (now - s_StartTime >= 1000000)
+        {
+            // draw は1コマの描画と転送にかかった時間。40msを超えるとfpsが25を下回る
+            g_Lcd.setCursor(10, 10);
+            g_Lcd.printf("fps: %2u  draw: %3u ms", (unsigned)s_FrameCount, (unsigned)(drawTime / 1000));
+            s_FrameCount = 0;
+            s_StartTime = now;
+        }
+    }
+
 }
 
 void setup()
@@ -216,40 +139,45 @@ void setup()
     M5.begin();
     ::g_Lcd.init();
 
-    ::g_Queue = xQueueCreate(1, sizeof(int));
-    xTaskCreatePinnedToCore(DrawTaskFunction, "DrawTask", 4096, nullptr, 1, nullptr, 0);
-
+    if (!::g_Renderer.Initialize())
     {
-        ::g_BaseSprite[0].createSprite(272, 200);
-        ::g_BaseSprite[0].pushImage(0, 0, 36, 200, ::BackGroundImageL);
-        ::g_BaseSprite[0].pushImage(272 - 36, 0, 36, 200, ::BackGroundImageR);
-        ::g_BaseSprite[0].pushImage(36, 0, 200, 200, ::BackGroundImageM);
-        ::g_BaseSprite[0].pushSprite(24, 20);
-        ::g_BaseSprite[0].deleteSprite();
-
-        ::g_BaseSprite[0].createSprite(236, 200);
-        ::g_BaseSprite[1].createSprite(236, 200);
-
-        MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::StartIcon(::GetSprite, {0, 18})));
-        MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::PauseIcon(::GetSprite, {0, 54})));
-        MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::RandomizeIcon(::GetSprite, {0, 90})));
-        MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::InputEvent(&::g_Input)));
-        MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::Cube(::GetSprite, {136, 100}, 120, analogRead(26))));
+        ::g_Lcd.println("Renderer: out of memory");
+        while (true)
+        {
+            delay(1000);
+        }
     }
+
+    ::g_LcdOutput.Initialize();
+    ::g_DrawTaskDone = xSemaphoreCreateBinary();
+    xTaskCreatePinnedToCore(DrawTaskFunction, "DrawTask", 8192, nullptr, 1, &::g_DrawTask, 0);
+
+    const Gol3d::Position view = { Renderer::ViewX, Renderer::ViewY };
+    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::BackGround(view)));
+    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::StartIcon({ view.x, view.y + 18 })));
+    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::PauseIcon({ view.x, view.y + 54 })));
+    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::RandomizeIcon({ view.x, view.y + 90 })));
+    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::InputEvent(&::g_Input)));
+    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::Cube({ 0, 0 }, 120, analogRead(26))));
 }
 
 void loop()
 {
+    static uint32_t s_LastTime = micros();
+    while (micros() - s_LastTime < FrameInterval)
+    {
+        delay(1);
+    }
+    s_LastTime += FrameInterval;
+    if (micros() - s_LastTime >= FrameInterval)
+    {
+        s_LastTime = micros(); // 間に合わなかったぶんは取り戻さず、ここから数え直す
+    }
+
     M5.update();
     MFW::Update();
 
-    ::g_BaseSprite[g_FrameCount % 2].pushImage(0, 0, 36, 200, BackGroundImageL);
-    ::g_BaseSprite[g_FrameCount % 2].pushImage(36, 0, 200, 200, BackGroundImageM);
-
-    MFW::Draw();
-
-    static int drawCmd = 0;
-    xQueueSend(::g_Queue, &drawCmd, 0xffffffff);
-
-    ::g_FrameCount++;
+    const uint32_t drawStart = micros();
+    DrawFrame();
+    DrawFrameRate(micros() - drawStart);
 }

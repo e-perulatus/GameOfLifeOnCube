@@ -30,11 +30,27 @@ namespace {
         }
     }
 
-    void Draw() noexcept
+    void DrawBackground(shapoco::gfx2d::Graphics2D& g2d) noexcept
     {
         for (auto& obj : g_Objects)
         {
-            obj->Draw();
+            obj->DrawBackground(g2d);
+        }
+    }
+
+    void BuildScene(shapoco::gfx3d::Graphics3D& g3d) noexcept
+    {
+        for (auto& obj : g_Objects)
+        {
+            obj->BuildScene(g3d);
+        }
+    }
+
+    void DrawForeground(shapoco::gfx2d::Graphics2D& g2d) noexcept
+    {
+        for (auto& obj : g_Objects)
+        {
+            obj->DrawForeground(g2d);
         }
     }
 
