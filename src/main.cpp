@@ -63,14 +63,55 @@ namespace {
     class LcdOutput : public Renderer::Output
     {
     public:
+        void Initialize() noexcept
+        {
+            m_Mutex = xSemaphoreCreateMutex();
+        }
+
         virtual void Send(int x, int y, int width, int rows, const uint16_t* pPixels) noexcept final
         {
+            // 液晶への線は1本なので、2つのコアが同時に使わないようにする
+            xSemaphoreTake(m_Mutex, portMAX_DELAY);
+
             // 1つ前の帯が送り終わるのを待ってから、DMAで転送を始める。
             // 転送はCPUを使わずに進むので、その間に次の帯を描ける
             g_Lcd.waitDMA();
             g_Lcd.pushImageDMA(x, y, width, rows, reinterpret_cast<const lgfx::swap565_t*>(pPixels));
+
+            xSemaphoreGive(m_Mutex);
         }
+
+    private:
+        SemaphoreHandle_t m_Mutex = nullptr;
     } g_LcdOutput;
+
+    // loop() はコア1で動く。コア0ではこのタスクが、同じコマの帯を手分けして描く
+    TaskHandle_t g_DrawTask = nullptr;
+    SemaphoreHandle_t g_DrawTaskDone = nullptr;
+
+    void DrawTaskFunction(void*)
+    {
+        while (true)
+        {
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // DrawFrame() の合図を待つ
+            g_Renderer.DrawStrips(0, g_LcdOutput);
+            xSemaphoreGive(g_DrawTaskDone);
+        }
+    }
+
+    void DrawFrame() noexcept
+    {
+        g_Lcd.startWrite();
+        g_Renderer.BeginFrame();
+
+        xTaskNotifyGive(g_DrawTask);
+        g_Renderer.DrawStrips(1, g_LcdOutput);
+        xSemaphoreTake(g_DrawTaskDone, portMAX_DELAY); // コア0が描き終わるのを待つ
+
+        g_Renderer.EndFrame();
+        g_Lcd.waitDMA(); // 最後の帯の転送が終わるのを待つ
+        g_Lcd.endWrite();
+    }
 
     void DrawFrameRate(uint32_t drawTime) noexcept
     {
@@ -107,6 +148,10 @@ void setup()
         }
     }
 
+    ::g_LcdOutput.Initialize();
+    ::g_DrawTaskDone = xSemaphoreCreateBinary();
+    xTaskCreatePinnedToCore(DrawTaskFunction, "DrawTask", 8192, nullptr, 1, &::g_DrawTask, 0);
+
     const Gol3d::Position view = { Renderer::ViewX, Renderer::ViewY };
     MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::BackGround(view)));
     MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::StartIcon({ view.x, view.y + 18 })));
@@ -133,9 +178,6 @@ void loop()
     MFW::Update();
 
     const uint32_t drawStart = micros();
-    ::g_Lcd.startWrite();
-    ::g_Renderer.DrawFrame(::g_LcdOutput);
-    ::g_Lcd.waitDMA(); // 最後の帯の転送が終わるのを待つ
-    ::g_Lcd.endWrite();
+    DrawFrame();
     DrawFrameRate(micros() - drawStart);
 }

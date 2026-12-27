@@ -12,7 +12,7 @@
 | LovyanGFX | 1.1.2 (コミット fa1e250) | `platformio.ini` |
 | ShapoGFX | 1.35.0 | `platformio.ini` |
 
-確認したのは、Linux上でこの組み合わせのビルドが通ることまでです。**Core2実機での動作は未確認です。**
+確認したのは、Linux上でこの組み合わせのビルドが通ることまでです。Core2実機では、1コアで描いていた版の書き込みと表示を確認済みです (`draw` は43～55ms)。2コアで描く今の版は計測待ちです。
 部品はPlatformIOのレジストリからではなく、GitHubで配布されている同じバージョンのものを使いました。
 ライブラリ3つは、`platformio.ini` でもGitHubから直接取得します。レジストリに古い版が見つからず、`UnknownPackageError` になることがあるためです。
 
@@ -68,6 +68,7 @@ VS Code の PlatformIO 拡張では、下のコマンドの代わりに画面下
 | `MAX88 is not captured` | `build_flags` の `-DSHAPOGFX3D_GOURAUD=0` があるか確かめる |
 | 書き込み先のポートが見つからない | `pio device list` で確かめる。出ない場合は、データ通信用のUSBケーブルか、USBシリアルのドライバー (CP210x または CH9102) を確かめる |
 | 画面に `Renderer: out of memory` | `Renderer.h` の `m_Arena` を小さくしすぎている |
-| `draw` が40msを超える | `platformio.ini` に `build_unflags = -Os` を足し、`build_flags` に `-O2` を加えて試す (未計測) |
+| 起動しない、起動をくり返す | `platformio.ini` の `board_build.f_flash` の行を消して書き込み直す (フラッシュの読み出しが元の40MHzに戻る) |
+| `draw` が40msを超える | `platformio.ini` に `board_build.flash_mode = qio` を足して試す (フラッシュを4本の線で読む。未計測) |
 
 それでも進まない場合は、`pio run -v` の出力と `pio pkg list` の結果があると原因を調べやすくなります。
