@@ -28,8 +28,20 @@ M5Core2 でのみ動作確認しています。
 * [ビルドと書き込みの手順](docs/setup.md)
 * [描画のしくみ](docs/rendering.md)
 
-## 依存ライブラリ
+## ライセンス
 
-* [m5stack/M5Core2](https://github.com/m5stack/M5Core2)
-* [lovyan03/LovyanGFX](https://github.com/lovyan03/LovyanGFX)
-* [shapoco/shapo-gfx](https://github.com/shapoco/shapo-gfx)
+このアプリのソースコードは [MIT License](LICENSE) です。
+
+### 依存ライブラリ
+
+ビルドのときに各リポジトリから取得します。このリポジトリには、ライブラリのコードを含めていません。
+
+| ライブラリ | ライセンス |
+|---|---|
+| [m5stack/M5Core2](https://github.com/m5stack/M5Core2) | [MIT](https://github.com/m5stack/M5Core2/blob/f9589994bfc432119a9121f3f42f8a1ade7105f9/LICENSE)。`M5Timer` と `CommUtil` は LGPL 2.1 |
+| [lovyan03/LovyanGFX](https://github.com/lovyan03/LovyanGFX) | [BSD 2-Clause (FreeBSD)](https://github.com/lovyan03/LovyanGFX/blob/fa1e250bff49e933a5d2eeccd15dab0b8f5dfb02/license.txt)。Adafruit GFX などの表示を含む |
+| [shapoco/shapo-gfx](https://github.com/shapoco/shapo-gfx) | [MIT](https://github.com/shapoco/shapo-gfx/blob/v1.35.0/LICENSE)。Adafruit GFX、LVGL、フォントなどの表示を含む |
+| [espressif/arduino-esp32](https://github.com/espressif/arduino-esp32) | [LGPL 2.1](https://github.com/espressif/arduino-esp32/blob/2.0.17/LICENSE.md) |
+
+ビルドした `.bin` を配布するときは、上のライブラリも中に含まれるので、それぞれの著作権表示とライセンス文を添えてください。
+LGPL の部分には、ライブラリを差し替えてビルドし直せるようにするための条件もあります。
