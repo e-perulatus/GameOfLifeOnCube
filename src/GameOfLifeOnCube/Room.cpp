@@ -1,4 +1,5 @@
 #include "Room.h"
+#include "../Renderer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,12 @@ namespace {
     constexpr int BehindCamera = 0; // カメラの後ろの壁。映り込みだけに使い、直接は描かない
     constexpr int Floor = 4;
     constexpr int Ceiling = 5;
+
+    // カメラの位置と、縦の視野角 (ラジアン。約45度)。どちらに回しても、キューブが
+    // 描き直す範囲 (高さ200ピクセル) とアイコンの間に収まる大きさにしてある
+    const g3::vec3f CameraPosition = { 0, 0.7f, 4.6f };
+    const g3::vec3f CameraTarget = { 0, 0, 0 };
+    constexpr float FieldOfViewY = 0.79f;
 
     // 部屋の半分の大きさ (キューブの半分は1)。変わるのは直接見える壁だけで、映り込みは
     // 変わらない。環境マップは、壁が無限に遠いものとして反射の向きだけで色を決めるため
@@ -188,8 +195,9 @@ namespace {
 
 }
 
-    Room::Room(Buffers& buffers, long seed) noexcept
-    : m_Buffers(buffers)
+    Room::Room(const ModeSwitch& mode, Buffers& buffers, long seed) noexcept
+    : m_Mode(mode)
+    , m_Buffers(buffers)
     , m_Life(buffers.glow, seed)
     {
         for (int face = 0; face < Life::FaceCount; face++)
@@ -298,6 +306,13 @@ namespace {
 
     void Room::BuildScene(g3::Graphics3D& g3d) noexcept
     {
+        // カメラを置く。このあとに登録するキューブにも効く
+        g3d.setPerspectiveProjection(
+            FieldOfViewY, static_cast<float>(Renderer::ScreenWidth) / Renderer::ScreenHeight, 0.1f, 30.0f);
+        // 最初に呼ぶ lookAt() は、環境マップの向きも決める。このあとキューブを回しても、
+        // 映り込む部屋は回らない
+        g3d.lookAt(CameraPosition, CameraTarget);
+
         // 壁どうしは画面上で重ならないので、奥行きの比較は要らない
         g3d.beginLayer(g3::LayerFlags::NO_DEPTH);
         for (int face = 0; face < Life::FaceCount; face++)

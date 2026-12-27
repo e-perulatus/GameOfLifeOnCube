@@ -4,16 +4,6 @@
 namespace g2 = shapoco::gfx2d;
 namespace g3 = shapoco::gfx3d;
 
-namespace {
-
-    // カメラの位置と、縦の視野角 (ラジアン。約45度)。どちらに回しても、キューブが
-    // 描き直す範囲 (高さ200ピクセル) とアイコンの間に収まる大きさにしてある
-    const g3::vec3f CameraPosition = { 0, 0.7f, 4.6f };
-    const g3::vec3f CameraTarget = { 0, 0, 0 };
-    constexpr float FieldOfViewY = 0.79f;
-
-}
-
 bool Renderer::Initialize(void* pArena) noexcept
 {
     if (pArena == nullptr)
@@ -26,10 +16,7 @@ bool Renderer::Initialize(void* pArena) noexcept
     config.renderContexts = CoreCount; // render() を同時に呼ぶ数
     m_Graphics3D.init(config);
 
-    m_Graphics3D.setPerspectiveProjection(
-        FieldOfViewY, static_cast<float>(ScreenWidth) / ScreenHeight, 0.1f, 30.0f);
-
-    // 3Dのない所を塗りつぶさず、先に描いた2Dを残す (今は壁が全体を覆うので、塗る必要もない)
+    // 3Dのない所を塗りつぶさず、先に描いた2Dの背景を残す
     m_Graphics3D.disableClear();
 
     return m_Graphics3D.isInitialized();
@@ -37,11 +24,8 @@ bool Renderer::Initialize(void* pArena) noexcept
 
 void Renderer::BeginFrame() noexcept
 {
-    // 面の登録。頂点の座標変換はここで済み、結果が作業メモリに残る
+    // カメラの設定と面の登録。頂点の座標変換はここで済み、結果が作業メモリに残る
     m_Graphics3D.beginScene();
-    // 最初に呼ぶ lookAt() は、環境マップの向きも決める。このあとキューブを回しても、
-    // 映り込む部屋は回らない
-    m_Graphics3D.lookAt(CameraPosition, CameraTarget);
     MFW::BuildScene(m_Graphics3D);
     m_Graphics3D.endScene();
 

@@ -88,8 +88,9 @@ namespace {
 namespace detail {
 
     template <const IconContext& Context>
-    IconBase<Context>::IconBase(Position position) noexcept
-        : m_Position(position)
+    IconBase<Context>::IconBase(const ModeSwitch& mode, Position position) noexcept
+        : m_Mode(mode)
+        , m_Position(position)
         , m_Kind(Context.kind)
     {
     }
@@ -110,7 +111,8 @@ namespace detail {
     template <const IconContext& Context>
     void IconBase<Context>::DrawForeground(g2::Graphics2D& g2d) noexcept
     {
-        g2d.drawImage(m_Selected ? Context.imageForOn : Context.imageForOff, m_Position.x, m_Position.y);
+        const auto& imageForOff = m_Mode.Get() == Mode::Classic ? Context.imageForOffClassic : Context.imageForOff;
+        g2d.drawImage(m_Selected ? Context.imageForOn : imageForOff, m_Position.x, m_Position.y);
     }
 
     constexpr static const int IconWidth = 36;
@@ -118,9 +120,10 @@ namespace detail {
 
     // アイコンの元データ (RGB565、上位と下位のバイトが逆) を ARGB4444 に変換する。
     // 濃さを画素ごとに持たせておくと、drawImage() だけで半透明に重なる。
+    // black は、元データの黒を置き換える値。
     // constexpr なのでコンパイル時に計算され、結果はフラッシュに置かれる
     template <std::size_t Size>
-    constexpr std::array<uint16_t, Size> ToArgb4444(const uint16_t (&source)[Size])
+    constexpr std::array<uint16_t, Size> ToArgb4444(const uint16_t (&source)[Size], uint16_t black)
     {
         constexpr uint16_t TransparentColor = 0x2001; // 元データで「何も描かない」を表す色
         std::array<uint16_t, Size> ret = {};
@@ -133,7 +136,7 @@ namespace detail {
             const uint16_t color = static_cast<uint16_t>(source[i] << 8 | source[i] >> 8);
             if (color == 0)
             {
-                ret[i] = 0x6FFF; // 黒は暗い部屋に埋もれるので、白を 6/15 の濃さで重ねる
+                ret[i] = black;
                 continue;
             }
             const uint16_t alpha = 9; // 9/15 の濃さ
@@ -145,6 +148,10 @@ namespace detail {
         return ret;
     }
 
+    // 選んでいないアイコンは黒1色で描かれている。暗い部屋では埋もれるので白に変える
+    constexpr static const uint16_t OffColor = 0x6FFF;        // 白、6/15 の濃さ
+    constexpr static const uint16_t OffColorClassic = 0x6000; // 黒、6/15 の濃さ
+
     template <std::size_t Size>
     g2::Texture MakeIconTexture(const std::array<uint16_t, Size>& image)
     {
@@ -154,48 +161,97 @@ namespace detail {
     constexpr static const uint16_t StartIconOnSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/StartOn.h"
     };
-    constexpr static const auto StartIconOnImage = ToArgb4444(StartIconOnSource);
+    constexpr static const auto StartIconOnImage = ToArgb4444(StartIconOnSource, OffColor);
 
     constexpr static const uint16_t StartIconOffSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/StartOff.h"
     };
-    constexpr static const auto StartIconOffImage = ToArgb4444(StartIconOffSource);
+    constexpr static const auto StartIconOffImage = ToArgb4444(StartIconOffSource, OffColor);
+    constexpr static const auto StartIconOffClassicImage = ToArgb4444(StartIconOffSource, OffColorClassic);
 
-    const IconContext StartIconContext = { 0, MakeIconTexture(StartIconOnImage), MakeIconTexture(StartIconOffImage) };
+    const IconContext StartIconContext = {
+        0, MakeIconTexture(StartIconOnImage), MakeIconTexture(StartIconOffImage), MakeIconTexture(StartIconOffClassicImage)
+    };
 
     constexpr static const uint16_t PauseIconOnSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/PauseOn.h"
     };
-    constexpr static const auto PauseIconOnImage = ToArgb4444(PauseIconOnSource);
+    constexpr static const auto PauseIconOnImage = ToArgb4444(PauseIconOnSource, OffColor);
 
     constexpr static const uint16_t PauseIconOffSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/PauseOff.h"
     };
-    constexpr static const auto PauseIconOffImage = ToArgb4444(PauseIconOffSource);
+    constexpr static const auto PauseIconOffImage = ToArgb4444(PauseIconOffSource, OffColor);
+    constexpr static const auto PauseIconOffClassicImage = ToArgb4444(PauseIconOffSource, OffColorClassic);
 
-    const IconContext PauseIconContext = { 1, MakeIconTexture(PauseIconOnImage), MakeIconTexture(PauseIconOffImage) };
+    const IconContext PauseIconContext = {
+        1, MakeIconTexture(PauseIconOnImage), MakeIconTexture(PauseIconOffImage), MakeIconTexture(PauseIconOffClassicImage)
+    };
 
     constexpr static const uint16_t RandomizeIconOnSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/RandomizeOn.h"
     };
-    constexpr static const auto RandomizeIconOnImage = ToArgb4444(RandomizeIconOnSource);
+    constexpr static const auto RandomizeIconOnImage = ToArgb4444(RandomizeIconOnSource, OffColor);
 
     constexpr static const uint16_t RandomizeIconOffSource[IconWidth * IconHeight] = {
 #include "GameOfLifeOnCube/Data/Icon/RandomizeOff.h"
     };
-    constexpr static const auto RandomizeIconOffImage = ToArgb4444(RandomizeIconOffSource);
+    constexpr static const auto RandomizeIconOffImage = ToArgb4444(RandomizeIconOffSource, OffColor);
+    constexpr static const auto RandomizeIconOffClassicImage = ToArgb4444(RandomizeIconOffSource, OffColorClassic);
 
-    const IconContext RandomizeIconContext = { 2, MakeIconTexture(RandomizeIconOnImage), MakeIconTexture(RandomizeIconOffImage) };
+    const IconContext RandomizeIconContext = {
+        2, MakeIconTexture(RandomizeIconOnImage), MakeIconTexture(RandomizeIconOffImage), MakeIconTexture(RandomizeIconOffClassicImage)
+    };
+
+    constexpr static const uint16_t ModeIconOnSource[IconWidth * IconHeight] = {
+#include "GameOfLifeOnCube/Data/Icon/ModeOn.h"
+    };
+    constexpr static const auto ModeIconOnImage = ToArgb4444(ModeIconOnSource, OffColor);
+
+    constexpr static const uint16_t ModeIconOffSource[IconWidth * IconHeight] = {
+#include "GameOfLifeOnCube/Data/Icon/ModeOff.h"
+    };
+    constexpr static const auto ModeIconOffImage = ToArgb4444(ModeIconOffSource, OffColor);
+    constexpr static const auto ModeIconOffClassicImage = ToArgb4444(ModeIconOffSource, OffColorClassic);
+
+    const IconContext ModeIconContext = {
+        3, MakeIconTexture(ModeIconOnImage), MakeIconTexture(ModeIconOffImage), MakeIconTexture(ModeIconOffClassicImage)
+    };
 
 }
 
 namespace {
 
-    // キューブの姿勢を、ShapoGFX の行列 (列優先) に直す。姿勢の計算は下が+y、奥が+z、
-    // ShapoGFX は上が+y、手前が+zなので、yとzの符号を反転する
-    g3::mat4f ToMatrix(const Axes3d& axes) noexcept
+    // 最初の姿勢。少し斜めから見て、丸い角と上の面にも部屋が映るようにする
+    Axes3d MakeInitialAttitude() noexcept
     {
-        const Vector3d column[3] = { axes.x, axes.y, axes.z };
+        constexpr float Yaw = 0.45f;   // 左右に回す角度 (ラジアン)
+        constexpr float Pitch = 0.25f; // 上の面を手前に倒す角度
+        const float cy = std::cos(Yaw), sy = std::sin(Yaw);
+        const float cp = std::cos(Pitch), sp = std::sin(Pitch);
+        return {
+            {  cy, -sy * sp,  sy * cp },
+            {   0,       cp,       sp },
+            { -sy, -cy * sp,  cy * cp },
+        };
+    }
+
+}
+
+    CubeMotion::CubeMotion() noexcept
+    : m_Attitude(MakeInitialAttitude())
+    , m_AttitudeDelta{
+        { 0.0, 0.0, 0.0 },
+        { 0.0, 0.0, 0.0 },
+        { 0.0, 0.0, 0.0 }
+    }
+    {
+    }
+
+    // 姿勢の計算は下が+y、奥が+z、ShapoGFX は上が+y、手前が+zなので、yとzの符号を反転する
+    g3::mat4f CubeMotion::GetMatrix() const noexcept
+    {
+        const Vector3d column[3] = { m_Attitude.x, m_Attitude.y, m_Attitude.z };
         const float sign[3] = { 1, -1, -1 };
         auto ret = g3::mat4f::identity();
         for (int i = 0; i < 3; i++)
@@ -207,6 +263,44 @@ namespace {
         }
         return ret;
     }
+
+    void CubeMotion::Update() noexcept
+    {
+        constexpr const float Rate = 0.002;
+        constexpr const float nRate = -0.002;
+
+        const auto baseAttitude = Axes3d {
+            { 1.0, 0.0, 0.0 },
+            { 0.0, 1.0, 0.0 },
+            { 0.0, 0.0, 1.0 }
+        };
+
+        auto nextAttitude = Normalize(baseAttitude + m_AttitudeDelta * m_Acceleration);
+
+        {
+            const auto base = Vector3d { 0.0, 0.0, 1.0 };
+            const auto next = Normalize(base + Vector3d { nRate * g_LastMove.x, Rate * g_LastMove.y, 0.0 });
+
+            auto q0 = Quaternion { base.x, base.y, base.z, 0.0 };
+            auto q1 = Quaternion { next.x, next.y, next.z, 0.0 };
+            auto dq = q1 * q0.Inverse();
+
+            auto nx = dq * Quaternion { nextAttitude.x.x, nextAttitude.x.y, nextAttitude.x.z, 0.0 } * dq.Inverse();
+            auto ny = dq * Quaternion { nextAttitude.y.x, nextAttitude.y.y, nextAttitude.y.z, 0.0 } * dq.Inverse();
+            auto nz = dq * Quaternion { nextAttitude.z.x, nextAttitude.z.y, nextAttitude.z.z, 0.0 } * dq.Inverse();
+
+            nextAttitude = Normalize(Axes3d {
+                Normalize(static_cast<Vector3d>(nx)),
+                Normalize(static_cast<Vector3d>(ny)),
+                Normalize(static_cast<Vector3d>(nz)),
+            });
+        }
+
+        m_AttitudeDelta = nextAttitude - baseAttitude;
+        m_Attitude = Normalize(Transform(nextAttitude, { 0, 0, 0 }, m_Attitude));
+    }
+
+namespace {
 
     // 盤面の向きの表を行列にする。手前を向いた面を、その盤面の向きに回す回転になる
     g3::mat4f ToMatrix(const FaceFrame& frame) noexcept
@@ -228,29 +322,11 @@ namespace {
     // 法線を外へ傾ける量。形は平らなまま、わずかにふくらんだ鏡のように映る範囲が広がる
     constexpr float Bulge = 0.3f;
 
-    // 最初の姿勢。少し斜めから見て、丸い角と上の面にも部屋が映るようにする
-    Axes3d MakeInitialAttitude() noexcept
-    {
-        constexpr float Yaw = 0.45f;   // 左右に回す角度 (ラジアン)
-        constexpr float Pitch = 0.25f; // 上の面を手前に倒す角度
-        const float cy = std::cos(Yaw), sy = std::sin(Yaw);
-        const float cp = std::cos(Pitch), sp = std::sin(Pitch);
-        return {
-            {  cy, -sy * sp,  sy * cp },
-            {   0,       cp,       sp },
-            { -sy, -cy * sp,  cy * cp },
-        };
-    }
-
 }
 
-    Cube::Cube(const Room& room) noexcept
-    : m_Attitude(MakeInitialAttitude())
-    , m_AttitudeDelta{
-        { 0.0, 0.0, 0.0 },
-        { 0.0, 0.0, 0.0 },
-        { 0.0, 0.0, 0.0 }
-    }
+    Cube::Cube(const ModeSwitch& mode, const CubeMotion& motion, const Room& room) noexcept
+    : m_Mode(mode)
+    , m_Motion(motion)
     {
         m_Material = {};
         m_Material.diffuse = { 1, 1, 1, 1 };
@@ -315,49 +391,13 @@ namespace {
         }
     }
 
-    void Cube::Update() noexcept
-    {
-        constexpr const float Rate = 0.002;
-        constexpr const float nRate = -0.002;
-
-        const auto baseAttitude = Axes3d {
-            { 1.0, 0.0, 0.0 },
-            { 0.0, 1.0, 0.0 },
-            { 0.0, 0.0, 1.0 }
-        };
-
-        auto nextAttitude = Normalize(baseAttitude + m_AttitudeDelta * m_Acceleration);
-
-        {
-            const auto base = Vector3d { 0.0, 0.0, 1.0 };
-            const auto next = Normalize(base + Vector3d { nRate * g_LastMove.x, Rate * g_LastMove.y, 0.0 });
-
-            auto q0 = Quaternion { base.x, base.y, base.z, 0.0 };
-            auto q1 = Quaternion { next.x, next.y, next.z, 0.0 };
-            auto dq = q1 * q0.Inverse();
-
-            auto nx = dq * Quaternion { nextAttitude.x.x, nextAttitude.x.y, nextAttitude.x.z, 0.0 } * dq.Inverse();
-            auto ny = dq * Quaternion { nextAttitude.y.x, nextAttitude.y.y, nextAttitude.y.z, 0.0 } * dq.Inverse();
-            auto nz = dq * Quaternion { nextAttitude.z.x, nextAttitude.z.y, nextAttitude.z.z, 0.0 } * dq.Inverse();
-
-            nextAttitude = Normalize(Axes3d {
-                Normalize(static_cast<Vector3d>(nx)),
-                Normalize(static_cast<Vector3d>(ny)),
-                Normalize(static_cast<Vector3d>(nz)),
-            });
-        }
-
-        m_AttitudeDelta = nextAttitude - baseAttitude;
-        m_Attitude = Normalize(Transform(nextAttitude, { 0, 0, 0 }, m_Attitude));
-    }
-
     void Cube::BuildScene(g3::Graphics3D& g3d) noexcept
     {
         // 部屋より後にレイヤーを開くので、必ず手前に描かれる。角の丸いキューブはへこみのない
         // 形なので、裏を向いた三角形を除けば重なりがなく、奥行きの比較も要らない
         g3d.beginLayer(g3::LayerFlags::NO_DEPTH);
         g3d.pushState();
-        g3d.transform(ToMatrix(m_Attitude));
+        g3d.transform(m_Motion.GetMatrix());
 
         const g3::VertexBuffer vertexBuffer = { FaceSide * FaceSide, m_Vertices };
         const g3::Primitive primitive = {
@@ -377,10 +417,32 @@ namespace {
         g3d.endLayer();
     }
 
-    InputEvent::InputEvent(IInput* pInput, Life& life) noexcept
+    InputEvent::InputEvent(IInput* pInput, ModeSwitch& mode, LifeControl& metalLife, LifeControl& classicLife) noexcept
         : m_pInput(pInput)
-        , m_Life(life)
+        , m_Mode(mode)
+        , m_MetalLife(metalLife)
+        , m_ClassicLife(classicLife)
     {
+    }
+
+    void InputEvent::Execute(int iconKind) noexcept
+    {
+        if (iconKind == detail::StartIconContext.kind || iconKind == detail::PauseIconContext.kind)
+        {
+            // 切り替えたら動きだした、とならないように、両方のモードにまとめて効かせる
+            const bool paused = iconKind == detail::PauseIconContext.kind;
+            m_MetalLife.SetPaused(paused);
+            m_ClassicLife.SetPaused(paused);
+        }
+        else if (iconKind == detail::RandomizeIconContext.kind)
+        {
+            // 配置し直すのは、見えているほうだけ
+            (m_Mode.Get() == Mode::Metal ? m_MetalLife : m_ClassicLife).RequestRandomize();
+        }
+        else if (iconKind == detail::ModeIconContext.kind)
+        {
+            m_Mode.Toggle();
+        }
     }
 
     void InputEvent::Update() noexcept
@@ -388,10 +450,10 @@ namespace {
         switch (m_pInput->Get())
         {
             case InputFlag::Select:
-                g_SelectedIconKind = g_SelectedIconKind == 2 ? -1 : g_SelectedIconKind + 1;
+                g_SelectedIconKind = g_SelectedIconKind == detail::ModeIconContext.kind ? -1 : g_SelectedIconKind + 1;
                 break;
             case InputFlag::Enter:
-                m_Life.SetState(g_SelectedIconKind);
+                Execute(g_SelectedIconKind);
                 break;
             case InputFlag::Cancel:
                 g_SelectedIconKind = -1;

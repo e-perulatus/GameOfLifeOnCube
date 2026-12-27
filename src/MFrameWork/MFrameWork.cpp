@@ -26,7 +26,10 @@ namespace {
     {
         for (auto& obj : g_Objects)
         {
-            obj->Update();
+            if (obj->IsActive())
+            {
+                obj->Update();
+            }
         }
     }
 
@@ -34,7 +37,10 @@ namespace {
     {
         for (auto& obj : g_Objects)
         {
-            obj->DrawBackground(g2d);
+            if (obj->IsActive())
+            {
+                obj->DrawBackground(g2d);
+            }
         }
     }
 
@@ -42,7 +48,10 @@ namespace {
     {
         for (auto& obj : g_Objects)
         {
-            obj->BuildScene(g3d);
+            if (obj->IsActive())
+            {
+                obj->BuildScene(g3d);
+            }
         }
     }
 
@@ -50,7 +59,10 @@ namespace {
     {
         for (auto& obj : g_Objects)
         {
-            obj->DrawForeground(g2d);
+            if (obj->IsActive())
+            {
+                obj->DrawForeground(g2d);
+            }
         }
     }
 

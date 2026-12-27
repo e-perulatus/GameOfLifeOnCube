@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "../MFrameWork.h"
 #include "Life.h"
+#include "Mode.h"
 
 namespace Gol3d {
 
@@ -37,7 +38,7 @@ public:
         EnvRun envRuns[MaxEnvRuns];
     };
 
-    Room(Buffers& buffers, long seed) noexcept;
+    Room(const ModeSwitch& mode, Buffers& buffers, long seed) noexcept;
 
 public:
     virtual void Update() noexcept final;
@@ -45,6 +46,10 @@ public:
     virtual uint8_t GetTypeValue() const noexcept final
     {
         return 0;
+    }
+    virtual bool IsActive() const noexcept final
+    {
+        return m_Mode.Get() == Mode::Metal;
     }
 
     const shapoco::gfx2d::Texture& GetEnvironmentMap() const noexcept
@@ -67,6 +72,7 @@ private:
     // 世代を進める間隔 (コマ数)。毎秒25コマなので、毎秒約8世代になる
     static constexpr int FramesPerGeneration = 3;
 
+    const ModeSwitch& m_Mode;
     Buffers& m_Buffers;
     Life m_Life;
     int m_FrameCount = 0;

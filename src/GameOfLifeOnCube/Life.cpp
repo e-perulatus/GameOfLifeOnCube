@@ -7,38 +7,42 @@ namespace Gol3d {
 namespace {
 
     // 左右の端がつながった1マスずらし
-    inline uint64_t ShiftUp(uint64_t row) noexcept
+    template <typename Row>
+    inline Row ShiftUp(Row row) noexcept
     {
-        return row << 1 | row >> 63;
+        return row << 1 | row >> (sizeof(Row) * 8 - 1);
     }
-    inline uint64_t ShiftDown(uint64_t row) noexcept
+    template <typename Row>
+    inline Row ShiftDown(Row row) noexcept
     {
-        return row >> 1 | row << 63;
+        return row >> 1 | row << (sizeof(Row) * 8 - 1);
     }
 
-    inline uint64_t Majority(uint64_t a, uint64_t b, uint64_t c) noexcept
+    template <typename Row>
+    inline Row Majority(Row a, Row b, Row c) noexcept
     {
         return (a & b) | (c & (a ^ b));
     }
 
-    // 1行 (64マス) の次の世代。ビットごとに独立した足し算 (全加算器) を64マス同時に行う
-    uint64_t NextRow(uint64_t up, uint64_t row, uint64_t down) noexcept
+    // 1行の次の世代。ビットごとに独立した足し算 (全加算器) を、1行のマスで同時に行う
+    template <typename Row>
+    Row NextRow(Row up, Row row, Row down) noexcept
     {
-        const uint64_t ul = ShiftUp(up), ur = ShiftDown(up);
-        const uint64_t ml = ShiftUp(row), mr = ShiftDown(row);
-        const uint64_t dl = ShiftUp(down), dr = ShiftDown(down);
+        const Row ul = ShiftUp(up), ur = ShiftDown(up);
+        const Row ml = ShiftUp(row), mr = ShiftDown(row);
+        const Row dl = ShiftUp(down), dr = ShiftDown(down);
 
         // 上3マス、左右2マス、下3マスをそれぞれ2桁の2進数で数える (one が1の位、two が2の位)
-        const uint64_t one0 = ul ^ up ^ ur,     two0 = Majority(ul, up, ur);
-        const uint64_t one1 = ml ^ mr,          two1 = ml & mr;
-        const uint64_t one2 = dl ^ down ^ dr,   two2 = Majority(dl, down, dr);
+        const Row one0 = ul ^ up ^ ur,     two0 = Majority(ul, up, ur);
+        const Row one1 = ml ^ mr,          two1 = ml & mr;
+        const Row one2 = dl ^ down ^ dr,   two2 = Majority(dl, down, dr);
 
         // 1の位どうしを足す。繰り上がりは2の位
-        const uint64_t one = one0 ^ one1 ^ one2;
-        const uint64_t two3 = Majority(one0, one1, one2);
+        const Row one = one0 ^ one1 ^ one2;
+        const Row two3 = Majority(one0, one1, one2);
 
         // 2の位の4つのうち、ちょうど1つが立っていれば合計は2か3
-        const uint64_t isTwoOrThree =
+        const Row isTwoOrThree =
             (two0 ^ two1 ^ two2 ^ two3) & ~((two0 & two1) | (two2 & two3));
 
         // 3なら生まれるか生き続け、2なら生きているマスだけが生き続ける
@@ -47,34 +51,37 @@ namespace {
 
 }
 
-    Life::Life(GlowBuffer& glow, long seed) noexcept
+    template <typename Row>
+    BasicLife<Row>::BasicLife(GlowBuffer& glow, long seed) noexcept
     : m_Glow(glow)
     , m_Rnd(seed)
     {
         Randomize();
     }
 
-    void Life::Randomize() noexcept
+    template <typename Row>
+    void BasicLife<Row>::Randomize() noexcept
     {
         for (int face = 0; face < FaceCount; face++)
         {
             for (int y = 0; y < Size; y++)
             {
-                uint64_t row = 0;
+                Row row = 0;
                 for (int x = 0; x < Size; x++)
                 {
                     const bool alive = (m_Rnd() % 100) < 10;
-                    row |= static_cast<uint64_t>(alive) << x;
+                    row |= static_cast<Row>(alive) << x;
                     m_Glow[face][y * Size + x] = alive ? GlowBorn : 0;
                 }
                 m_Alive[face][y] = row;
                 m_Lit[face][y] = row;
-                m_Changed[face][y] = ~0ULL;
+                m_Changed[face][y] = ~Row(0);
             }
         }
     }
 
-    void Life::Next() noexcept
+    template <typename Row>
+    void BasicLife<Row>::Next() noexcept
     {
         if (m_RandomizeRequested)
         {
@@ -104,16 +111,17 @@ namespace {
         }
     }
 
-    void Life::UpdateGlow(int face, int y, uint64_t was, uint64_t is) noexcept
+    template <typename Row>
+    void BasicLife<Row>::UpdateGlow(int face, int y, Row was, Row is) noexcept
     {
-        uint64_t lit = 0;
-        uint64_t changed = 0;
+        Row lit = 0;
+        Row changed = 0;
 
         // 生きているか、まだ光っているマスだけを順に取り出す。盤面の大半は暗いままなので速い
-        for (uint64_t rest = is | m_Lit[face][y]; rest != 0; rest &= rest - 1)
+        for (Row rest = is | m_Lit[face][y]; rest != 0; rest &= rest - 1)
         {
             const int x = __builtin_ctzll(rest);
-            const uint64_t bit = 1ULL << x;
+            const Row bit = Row(1) << x;
             uint8_t& glow = m_Glow[face][y * Size + x];
 
             uint8_t next;
@@ -141,22 +149,7 @@ namespace {
         m_Changed[face][y] = changed;
     }
 
-    void Life::SetState(int state) noexcept
-    {
-        switch (state)
-        {
-            case 0:
-                m_Paused = false;
-                return;
-            case 1:
-                m_Paused = true;
-                return;
-            case 2:
-                m_RandomizeRequested = true;
-                return;
-            default:
-                return;
-        }
-    }
+    template class BasicLife<uint64_t>;
+    template class BasicLife<uint32_t>;
 
 }

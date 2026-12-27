@@ -159,15 +159,31 @@ void setup()
     xTaskCreatePinnedToCore(DrawTaskFunction, "DrawTask", 8192, nullptr, 1, &::g_DrawTask, 0);
 
     const Gol3d::Position view = { Renderer::ViewX, Renderer::ViewY };
-    auto pRoom = std::unique_ptr<Gol3d::Room>(
-        new Gol3d::Room(*static_cast<Gol3d::Room::Buffers*>(pRoomBuffers), analogRead(26)));
-    auto& room = *pRoom;
-    MFW::AddObject(std::move(pRoom));
-    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::StartIcon({ view.x, view.y + 18 })));
-    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::PauseIcon({ view.x, view.y + 54 })));
-    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::RandomizeIcon({ view.x, view.y + 90 })));
-    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::InputEvent(&::g_Input, room.GetLife())));
-    MFW::AddObject(std::unique_ptr<MFW::IObject>(new Gol3d::Cube(room)));
+    const long seed = analogRead(26);
+
+    static Gol3d::ModeSwitch s_Mode;
+    auto* const pMotion = new Gol3d::CubeMotion();
+    auto* const pRoom = new Gol3d::Room(s_Mode, *static_cast<Gol3d::Room::Buffers*>(pRoomBuffers), seed);
+    auto* const pClassicCube = new Gol3d::ClassicCube(s_Mode, *pMotion, 120, seed);
+    auto* const pInputEvent = new Gol3d::InputEvent(
+        &::g_Input, s_Mode, pRoom->GetLife(), pClassicCube->GetLife());
+
+    // 同じ種類 (GetTypeValue()) のオブジェクトは、足した順に処理される
+    for (MFW::IObject* const pObject : std::initializer_list<MFW::IObject*>{
+        pInputEvent,
+        pMotion,
+        pRoom,
+        new Gol3d::BackGround(s_Mode, view),
+        new Gol3d::StartIcon(s_Mode, { view.x, view.y + 18 }),
+        new Gol3d::PauseIcon(s_Mode, { view.x, view.y + 54 }),
+        new Gol3d::RandomizeIcon(s_Mode, { view.x, view.y + 90 }),
+        new Gol3d::ModeIcon(s_Mode, { view.x, view.y + 126 }),
+        new Gol3d::Cube(s_Mode, *pMotion, *pRoom),
+        pClassicCube,
+    })
+    {
+        MFW::AddObject(std::unique_ptr<MFW::IObject>(pObject));
+    }
 }
 
 void loop()

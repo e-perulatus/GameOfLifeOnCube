@@ -23,6 +23,8 @@ namespace MFW
         virtual void BuildScene(shapoco::gfx3d::Graphics3D&) noexcept {}
         virtual void DrawForeground(shapoco::gfx2d::Graphics2D&) noexcept {}
         virtual uint8_t GetTypeValue() const noexcept = 0;
+        // false の間は、上の処理がどれも呼ばれない
+        virtual bool IsActive() const noexcept { return true; }
     };
 
 }
