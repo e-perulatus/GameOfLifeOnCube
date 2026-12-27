@@ -30,7 +30,17 @@ M5Core2 でのみ動作確認しています。
 
 ## ライセンス
 
-このアプリのソースコードは [MIT License](LICENSE) です。
+このアプリのソースコードは [MIT License](LICENSE) です。背景画像は含みません。
+
+### 背景画像
+
+従来のモードの背景には、NASAのスピッツァー宇宙望遠鏡が赤外線で撮影した北アメリカ星雲の画像
+([PIA13844](https://www.nasa.gov/image-article/swirling-landscape-of-stars/)) の一部を使っています
+(`src/GameOfLifeOnCube/Data/BackGround/`)。
+
+クレジット: NASA/JPL-Caltech/L. Rebull (SSC/Caltech)
+
+利用条件は [JPL Image Use Policy](https://jpl.nasa.gov/jpl-image-use-policy) に従います。NASA、JPL、Caltech がこのアプリを推奨しているという意味ではありません。
 
 ### 依存ライブラリ
 
